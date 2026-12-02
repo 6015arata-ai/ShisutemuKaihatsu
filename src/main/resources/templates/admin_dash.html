@@ -202,6 +202,13 @@
             min-width: 55px;
         }
 
+        .shift-readonly-cell {
+            background-color: #fafafa;
+            color: #495057;
+            font-size: 0.8rem;
+            user-select: none;
+        }
+
         .shift-input {
             width: 100%;
             border: none;
@@ -215,6 +222,37 @@
             background: #fffdf0;
             outline: 1px solid #0d6efd;
             border-radius: 2px;
+        }
+
+        .shift-leave-locked {
+            background-color: #e6f4ea !important;
+            color: #137333 !important;
+            font-weight: bold;
+            cursor: not-allowed !important;
+        }
+
+        .shift-input.shift-leave-locked:focus {
+            outline: none;
+            background: #e6f4ea !important;
+        }
+
+        .shift-quick-toolbar {
+            display: none;
+            position: fixed;
+            z-index: 1050;
+            background: #ffffff;
+            border: 1px solid #ced4da;
+            border-radius: 8px;
+            padding: 6px 8px;
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.15);
+            gap: 4px;
+            flex-wrap: wrap;
+            align-items: center;
+            max-width: 420px;
+        }
+
+        .shift-quick-toolbar.show {
+            display: flex;
         }
 
         .minus-row {
@@ -509,21 +547,21 @@
                 <div class="tab-pane fade" id="shift-pane" role="tabpanel">
                     <div class="card shadow-sm border-0">
                         <div
-                            class="card-header bg-white border-bottom p-3 d-flex justify-content-between align-items-center">
+                            class="card-header bg-white border-bottom p-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
                             <div>
-                                <div class="fw-bold fs-5 mb-1">📅 シフト作成・管理（マトリックス形式）</div>
-                                <p class="text-muted small mb-0">直接編集して調整可能です。右側のエリアを横スクロールできます。</p>
+                                <div class="fw-bold fs-5 mb-1">📅 シフト作成・管理（希望シフト参照＆確定シフト作成）</div>
+                                <p class="text-muted small mb-0">上表は希望シフト（変更不可）、下表は確定シフト（希望シフトを初期値として表示・編集可）です。</p>
                             </div>
                             <button type="submit" form="shiftMatrixForm" class="btn btn-primary fw-bold shadow-sm">
-                                <i class="bi bi-save"></i> シフト変更を保存する
+                                <i class="bi bi-save"></i> 確定シフトを保存する
                             </button>
                         </div>
 
                         <div class="card-body bg-white p-3">
-                            <div class="mb-3 d-flex align-items-center gap-3">
+                            <div class="mb-3 d-flex flex-wrap align-items-center gap-3">
                                 <div class="d-flex align-items-center gap-2">
                                     <span class="fw-bold small text-muted text-nowrap">表示月:</span>
-                                    <input type="month" id="shiftMonthSelect" name="month"
+                                    <input type="month" id="shiftMonthSelect" name="month" form="shiftMatrixForm"
                                         th:value="${selectedMonth != null ? selectedMonth : #temporals.format(#temporals.createNow(), 'yyyy-MM')}"
                                         class="form-control form-control-sm" style="width: 160px;"
                                         onchange="updateShiftCalendarHeaders()">
@@ -541,39 +579,76 @@
                                 </ul>
                             </div>
 
-                            <div class="shift-table-area-wrapper">
-                                <form id="shiftMatrixForm" action="/admin/save-shifts" method="post">
-                                    <input type="hidden" name="userId" th:value="${selectedUserId}">
-                                    <input type="hidden" name="startDate" th:value="${selectedStartDate}">
-                                    <input type="hidden" name="endDate" th:value="${selectedEndDate}">
-                                    <table class="shift-table">
+                            <!-- 1. 希望シフト表（変更不可・閲覧専用） -->
+                            <div class="mb-4">
+                                <div class="d-flex align-items-center gap-2 mb-2">
+                                    <span class="badge bg-secondary">希望シフト（変更不可）</span>
+                                    <span class="small text-muted">パートナーの希望シフト一覧です。</span>
+                                </div>
+                                <div class="shift-table-area-wrapper" style="max-height: 280px;">
+                                    <table class="shift-table" id="requestShiftTable">
                                         <thead>
-                                            <tr id="tableHeaderDays">
+                                            <tr id="reqTableHeaderDays">
                                                 <th class="sticky-col-name" rowspan="2">従業員名</th>
                                                 <th class="sticky-col-io" rowspan="2">区分</th>
                                             </tr>
-                                            <tr id="tableHeaderSub">
-                                            </tr>
+                                            <tr id="reqTableHeaderSub"></tr>
                                         </thead>
-                                        <tbody id="shiftTableBody">
+                                        <tbody id="reqShiftTableBody">
                                             <th:block th:each="u : ${userList}">
                                                 <tr th:data-user-id="${u.userId}" data-type="in">
-                                                    <td class="sticky-col-name" rowspan="2" th:text="${u.name}">従業員名
-                                                    </td>
+                                                    <td class="sticky-col-name" rowspan="2" th:text="${u.name}">従業員名</td>
                                                     <td class="sticky-col-io text-primary fw-bold">入</td>
                                                 </tr>
                                                 <tr th:data-user-id="${u.userId}" data-type="out">
                                                     <td class="sticky-col-io text-danger fw-bold">出</td>
                                                 </tr>
                                             </th:block>
-
-                                            <tr class="minus-row" data-type="minus">
-                                                <td class="sticky-col-name">不足人数</td>
-                                                <td class="sticky-col-io text-dark">欠</td>
-                                            </tr>
                                         </tbody>
                                     </table>
-                                </form>
+                                </div>
+                            </div>
+
+                            <!-- 2. 確定シフト作成表（初期値に希望シフトを反映・変更可） -->
+                            <div>
+                                <div class="d-flex align-items-center gap-2 mb-2">
+                                    <span class="badge bg-primary">確定シフト作成（編集可）</span>
+                                    <span class="small text-muted">「入」を選ぶと「出」へ移り、「出」を選ぶとボタンバーが閉じます（承認済み「有給」は変更不可）。</span>
+                                </div>
+                                <div class="shift-table-area-wrapper">
+                                    <form id="shiftMatrixForm" action="/admin/save-shifts" method="post">
+                                        <input type="hidden" name="userId" th:value="${selectedUserId}">
+                                        <input type="hidden" name="startDate" th:value="${selectedStartDate}">
+                                        <input type="hidden" name="endDate" th:value="${selectedEndDate}">
+                                        <table class="shift-table" id="confirmedShiftTable">
+                                            <thead>
+                                                <tr id="tableHeaderDays">
+                                                    <th class="sticky-col-name" rowspan="2">従業員名</th>
+                                                    <th class="sticky-col-io" rowspan="2">区分</th>
+                                                </tr>
+                                                <tr id="tableHeaderSub">
+                                                </tr>
+                                            </thead>
+                                            <tbody id="shiftTableBody">
+                                                <th:block th:each="u : ${userList}">
+                                                    <tr th:data-user-id="${u.userId}" data-type="in">
+                                                        <td class="sticky-col-name" rowspan="2" th:text="${u.name}">従業員名
+                                                        </td>
+                                                        <td class="sticky-col-io text-primary fw-bold">入</td>
+                                                    </tr>
+                                                    <tr th:data-user-id="${u.userId}" data-type="out">
+                                                        <td class="sticky-col-io text-danger fw-bold">出</td>
+                                                    </tr>
+                                                </th:block>
+
+                                                <tr class="minus-row" data-type="minus">
+                                                    <td class="sticky-col-name">不足人数</td>
+                                                    <td class="sticky-col-io text-dark">欠</td>
+                                                </tr>
+                                            </tbody>
+                                        </table>
+                                    </form>
+                                </div>
                             </div>
 
                         </div>
@@ -761,12 +836,42 @@
         </div>
     </div>
 
+    <!-- 確定シフト用クイック入力バー（希望シフト作成時と同じ候補） -->
+    <div id="shiftQuickToolbar" class="shift-quick-toolbar" role="toolbar" aria-label="確定シフトクイック入力">
+        <button type="button" class="btn btn-danger btn-sm py-0 px-2 fw-bold" data-preset="">消去</button>
+        <button type="button" class="btn btn-outline-dark btn-sm py-0 px-2 fw-bold" data-preset="08:00">08:00</button>
+        <button type="button" class="btn btn-outline-dark btn-sm py-0 px-2 fw-bold" data-preset="08:30">08:30</button>
+        <button type="button" class="btn btn-outline-dark btn-sm py-0 px-2 fw-bold" data-preset="09:00">09:00</button>
+        <button type="button" class="btn btn-outline-dark btn-sm py-0 px-2 fw-bold" data-preset="09:30">09:30</button>
+        <button type="button" class="btn btn-outline-dark btn-sm py-0 px-2 fw-bold" data-preset="10:00">10:00</button>
+        <button type="button" class="btn btn-outline-dark btn-sm py-0 px-2 fw-bold" data-preset="12:00">12:00</button>
+        <button type="button" class="btn btn-outline-dark btn-sm py-0 px-2 fw-bold" data-preset="13:00">13:00</button>
+        <button type="button" class="btn btn-outline-dark btn-sm py-0 px-2 fw-bold" data-preset="17:00">17:00</button>
+        <button type="button" class="btn btn-outline-dark btn-sm py-0 px-2 fw-bold" data-preset="18:00">18:00</button>
+        <button type="button" class="btn btn-outline-dark btn-sm py-0 px-2 fw-bold" data-preset="19:00">19:00</button>
+        <button type="button" class="btn btn-outline-dark btn-sm py-0 px-2 fw-bold" data-preset="20:00">20:00</button>
+        <button type="button" class="btn btn-outline-dark btn-sm py-0 px-2 fw-bold" data-preset="22:00">22:00</button>
+        <button type="button" class="btn btn-secondary btn-sm py-0 px-2 fw-bold" data-preset="休み">休み</button>
+    </div>
+
     <script th:inline="javascript">
         let currentPeriodSection = 1;
         const weekDaysJa = ['日', '月', '火', '水', '木', '金', '土'];
 
-        const dbShifts = /*[[${savedShifts}]]*/ {};
+        // 上表（希望シフト・変更不可）と下表（確定シフト・希望初期値＋確定上書き）
+        const dbRequestShifts = /*[[${savedShifts}]]*/ {};
+        const dbConfirmedShifts = /*[[${savedConfirmedShifts}]]*/ {};
+        const dbApprovedLeaves = /*[[${approvedPaidLeaveMap}]]*/ {};
         let temporaryShiftStorage = {};
+
+        function isApprovedLeaveCell(uid, ymStr, dayNum) {
+            if (!dbApprovedLeaves || !uid || !ymStr) return false;
+            return dbApprovedLeaves[`${uid}_${ymStr}_${Number(dayNum)}`] === '有給';
+        }
+
+        function isLockedShiftInput(el) {
+            return !el || el.getAttribute('data-locked-leave') === 'true' || el.value === '有給';
+        }
 
         document.addEventListener('DOMContentLoaded', function () {
             const serverActiveTab = /*[[${activeTab}]]*/ '';
@@ -791,39 +896,180 @@
             }
 
             const shiftForm = document.getElementById('shiftMatrixForm');
+            const quickToolbar = document.getElementById('shiftQuickToolbar');
+            let activeShiftInput = null;
+
+            function positionQuickToolbar(inputEl) {
+                if (!quickToolbar || !inputEl) return;
+                const rect = inputEl.getBoundingClientRect();
+                quickToolbar.classList.add('show');
+
+                const barWidth = quickToolbar.offsetWidth || 360;
+                const barHeight = quickToolbar.offsetHeight || 64;
+                let left = rect.left;
+                if (left + barWidth > window.innerWidth - 12) {
+                    left = Math.max(12, window.innerWidth - barWidth - 12);
+                }
+
+                let top = rect.bottom + 6;
+                if (top + barHeight > window.innerHeight - 12) {
+                    top = Math.max(12, rect.top - barHeight - 6);
+                }
+
+                quickToolbar.style.left = `${left}px`;
+                quickToolbar.style.top = `${top}px`;
+            }
+
+            function hideQuickToolbar() {
+                if (quickToolbar) {
+                    quickToolbar.classList.remove('show');
+                }
+                activeShiftInput = null;
+            }
+
+            function moveToOutCellForSameDay(inputEl) {
+                if (!shiftForm || !inputEl || !inputEl.name) return false;
+                const match = inputEl.name.match(/^shift_in_(.+?)_(\d{4}-\d{2})_(\d+)$/);
+                if (!match) return false;
+
+                const outName = `shift_out_${match[1]}_${match[2]}_${match[3]}`;
+                const outInput = shiftForm.querySelector(`input[name="${outName}"]`);
+                if (!outInput || isLockedShiftInput(outInput)) return false;
+
+                outInput.focus();
+                activeShiftInput = outInput;
+                positionQuickToolbar(activeShiftInput);
+                return true;
+            }
+
             if (shiftForm) {
                 shiftForm.addEventListener('change', function (e) {
                     if (e.target && e.target.classList && e.target.classList.contains('shift-input')) {
+                        if (isLockedShiftInput(e.target)) {
+                            e.target.value = '有給';
+                            return;
+                        }
                         temporaryShiftStorage[e.target.name] = e.target.value;
                     }
                 });
 
+                shiftForm.addEventListener('focusin', function (e) {
+                    if (e.target && e.target.classList && e.target.classList.contains('shift-input')) {
+                        if (isLockedShiftInput(e.target)) {
+                            hideQuickToolbar();
+                            return;
+                        }
+                        activeShiftInput = e.target;
+                        positionQuickToolbar(activeShiftInput);
+                    }
+                });
+
                 shiftForm.addEventListener('keydown', function (e) {
-                    if (e.target.classList.contains('shift-input') && e.key === 'Enter') {
-                        e.preventDefault();
+                    if (e.target.classList.contains('shift-input')) {
+                        if (isLockedShiftInput(e.target)) {
+                            e.preventDefault();
+                            return;
+                        }
 
-                        const currentTd = e.target.closest('td');
-                        const currentTr = currentTd ? currentTd.closest('tr') : null;
-                        if (!currentTd || !currentTr) return;
+                        if (e.key === 'Enter') {
+                            e.preventDefault();
 
-                        let colIndex = Array.from(currentTr.cells).indexOf(currentTd);
-                        const nextTr = currentTr.nextElementSibling;
-                        if (nextTr) {
-                            const currentHasNameCol = currentTr.querySelector('.sticky-col-name') !== null;
-                            const nextHasNameCol = nextTr.querySelector('.sticky-col-name') !== null;
-                            if (currentHasNameCol && !nextHasNameCol) {
-                                colIndex -= 1;
-                            } else if (!currentHasNameCol && nextHasNameCol) {
-                                colIndex += 1;
-                            }
-                            const targetTd = nextTr.cells[colIndex];
-                            if (targetTd) {
-                                const nextInput = targetTd.querySelector('.shift-input');
-                                if (nextInput) nextInput.focus();
+                            const currentTd = e.target.closest('td');
+                            const currentTr = currentTd ? currentTd.closest('tr') : null;
+                            if (!currentTd || !currentTr) return;
+
+                            let colIndex = Array.from(currentTr.cells).indexOf(currentTd);
+                            const nextTr = currentTr.nextElementSibling;
+                            if (nextTr) {
+                                const currentHasNameCol = currentTr.querySelector('.sticky-col-name') !== null;
+                                const nextHasNameCol = nextTr.querySelector('.sticky-col-name') !== null;
+                                if (currentHasNameCol && !nextHasNameCol) {
+                                    colIndex -= 1;
+                                } else if (!currentHasNameCol && nextHasNameCol) {
+                                    colIndex += 1;
+                                }
+                                const targetTd = nextTr.cells[colIndex];
+                                if (targetTd) {
+                                    const nextInput = targetTd.querySelector('.shift-input');
+                                    if (nextInput && !isLockedShiftInput(nextInput)) {
+                                        nextInput.focus();
+                                        activeShiftInput = nextInput;
+                                        positionQuickToolbar(activeShiftInput);
+                                    }
+                                }
                             }
                         }
                     }
                 });
+            }
+
+            if (quickToolbar) {
+                quickToolbar.addEventListener('mousedown', function (e) {
+                    e.preventDefault();
+                });
+
+                quickToolbar.addEventListener('click', function (e) {
+                    const btn = e.target.closest('button[data-preset]');
+                    if (!btn || !activeShiftInput || isLockedShiftInput(activeShiftInput)) return;
+
+                    const val = btn.getAttribute('data-preset') ?? '';
+                    const currentInput = activeShiftInput;
+                    const match = currentInput.name.match(/^shift_(in|out)_(.+?)_(\d{4}-\d{2})_(\d+)$/);
+
+                    // 「休み」を選んだ場合：その日の出勤・退勤の両方を「休み」にしてバーを閉じる
+                    if (val === '休み' && match) {
+                        const inName = `shift_in_${match[2]}_${match[3]}_${match[4]}`;
+                        const outName = `shift_out_${match[2]}_${match[3]}_${match[4]}`;
+                        const inEl = shiftForm ? shiftForm.querySelector(`input[name="${inName}"]`) : null;
+                        const outEl = shiftForm ? shiftForm.querySelector(`input[name="${outName}"]`) : null;
+
+                        if (inEl && !isLockedShiftInput(inEl)) {
+                            inEl.value = '休み';
+                            temporaryShiftStorage[inEl.name] = '休み';
+                        }
+                        if (outEl && !isLockedShiftInput(outEl)) {
+                            outEl.value = '休み';
+                            temporaryShiftStorage[outEl.name] = '休み';
+                        }
+
+                        hideQuickToolbar();
+                        return;
+                    }
+
+                    // 通常の時刻・消去入力
+                    currentInput.value = val;
+                    temporaryShiftStorage[currentInput.name] = val;
+                    currentInput.dispatchEvent(new Event('change', { bubbles: true }));
+
+                    // 「消去」の場合はそのセルにとどまる
+                    if (val === '') {
+                        return;
+                    }
+
+                    // 出勤（in）で押した場合 → 同じ日の退勤（out）へ移動
+                    if (match && match[1] === 'in') {
+                        if (moveToOutCellForSameDay(currentInput)) {
+                            return;
+                        }
+                    }
+
+                    // 退勤（out）で押した場合（または移動先がない場合） → バーを閉じる
+                    hideQuickToolbar();
+                });
+
+                document.addEventListener('click', function (e) {
+                    const isShiftInput = e.target.closest && e.target.closest('.shift-input');
+                    const isToolbar = e.target.closest && e.target.closest('#shiftQuickToolbar');
+                    if (!isShiftInput && !isToolbar) {
+                        hideQuickToolbar();
+                    }
+                });
+
+                window.addEventListener('scroll', function () {
+                    if (activeShiftInput && quickToolbar.classList.contains('show')) {
+                        positionQuickToolbar(activeShiftInput);
+                    }
+                }, true);
             }
         });
 
@@ -881,21 +1127,7 @@
             updateShiftCalendarHeaders();
         }
 
-        function updateShiftCalendarHeaders() {
-            const monthInput = document.getElementById('shiftMonthSelect');
-            if (!monthInput || !monthInput.value) return;
-
-            const [yearStr, monthStr] = monthInput.value.split('-');
-            const year = parseInt(yearStr, 10);
-            const month = parseInt(monthStr, 10);
-            const lastDay = new Date(year, month, 0).getDate();
-
-            const startDay = currentPeriodSection === 1 ? 1 : 16;
-            const endDay = currentPeriodSection === 1 ? Math.min(15, lastDay) : lastDay;
-
-            const headerDays = document.getElementById('tableHeaderDays');
-            const headerSub = document.getElementById('tableHeaderSub');
-
+        function buildDateHeaders(year, month, startDay, endDay, headerDays, headerSub) {
             while (headerDays.cells.length > 2) {
                 headerDays.deleteCell(2);
             }
@@ -916,6 +1148,65 @@
                 thDow.textContent = weekDaysJa[dow];
                 headerSub.appendChild(thDow);
             }
+        }
+
+        function updateShiftCalendarHeaders() {
+            const monthInput = document.getElementById('shiftMonthSelect');
+            if (!monthInput || !monthInput.value) return;
+
+            const [yearStr, monthStr] = monthInput.value.split('-');
+            const year = parseInt(yearStr, 10);
+            const month = parseInt(monthStr, 10);
+            const lastDay = new Date(year, month, 0).getDate();
+
+            const startDay = currentPeriodSection === 1 ? 1 : 16;
+            const endDay = currentPeriodSection === 1 ? Math.min(15, lastDay) : lastDay;
+
+            // 1. 上表（希望シフト・変更不可）の描画
+            const reqHeaderDays = document.getElementById('reqTableHeaderDays');
+            const reqHeaderSub = document.getElementById('reqTableHeaderSub');
+            if (reqHeaderDays && reqHeaderSub) {
+                buildDateHeaders(year, month, startDay, endDay, reqHeaderDays, reqHeaderSub);
+            }
+
+            const reqRows = document.querySelectorAll('#reqShiftTableBody tr');
+            reqRows.forEach(tr => {
+                const fixedCols = tr.querySelector('.sticky-col-name') ? 2 : 1;
+                while (tr.cells.length > fixedCols) {
+                    tr.deleteCell(fixedCols);
+                }
+
+                const type = tr.getAttribute('data-type');
+                const uid = tr.getAttribute('data-user-id');
+
+                for (let d = startDay; d <= endDay; d++) {
+                    const dateObj = new Date(year, month - 1, d);
+                    const dow = dateObj.getDay();
+                    const bgClass = dow === 0 ? 'sun-bg' : (dow === 6 ? 'sat-bg' : '');
+
+                    const td = document.createElement('td');
+                    td.className = `date-cell shift-readonly-cell ${bgClass}`;
+
+                    const key = `shift_${type}_${uid}_${monthInput.value}_${d}`;
+                    const reqVal = isApprovedLeaveCell(uid, monthInput.value, d)
+                        ? '有給'
+                        : ((dbRequestShifts && dbRequestShifts[key] != null) ? String(dbRequestShifts[key]) : '');
+
+                    if (reqVal === '有給') {
+                        td.innerHTML = `<span class="badge bg-success">有給</span>`;
+                    } else if (reqVal === '休み') {
+                        td.innerHTML = `<span class="badge bg-light text-secondary border">休み</span>`;
+                    } else {
+                        td.textContent = reqVal || '-';
+                    }
+                    tr.appendChild(td);
+                }
+            });
+
+            // 2. 下表（確定シフト・初期値に希望シフト反映＆編集可）の描画
+            const headerDays = document.getElementById('tableHeaderDays');
+            const headerSub = document.getElementById('tableHeaderSub');
+            buildDateHeaders(year, month, startDay, endDay, headerDays, headerSub);
 
             const rows = document.querySelectorAll('#shiftTableBody tr');
             rows.forEach(tr => {
@@ -939,16 +1230,27 @@
                         ? `shift_minus_minus_${monthInput.value}_${d}`
                         : `shift_${type}_${uid}_${monthInput.value}_${d}`;
 
-                    const rawDbVal = dbShifts ? dbShifts[inputName] : '';
-                    const savedVal = (inputName in temporaryShiftStorage)
-                        ? temporaryShiftStorage[inputName]
-                        : (rawDbVal != null ? String(rawDbVal) : '');
+                    const isApprovedLeave = (type !== 'minus') && isApprovedLeaveCell(uid, monthInput.value, d);
 
                     const input = document.createElement('input');
                     input.type = 'text';
                     input.className = 'shift-input';
                     input.name = inputName;
-                    input.value = savedVal;
+
+                    if (isApprovedLeave) {
+                        input.value = '有給';
+                        input.readOnly = true;
+                        input.tabIndex = -1;
+                        input.setAttribute('data-locked-leave', 'true');
+                        input.classList.add('shift-leave-locked');
+                        td.classList.add('shift-leave-locked');
+                    } else {
+                        const rawSavedVal = dbConfirmedShifts ? dbConfirmedShifts[inputName] : '';
+                        const savedVal = (inputName in temporaryShiftStorage)
+                            ? temporaryShiftStorage[inputName]
+                            : (rawSavedVal != null ? String(rawSavedVal) : '');
+                        input.value = savedVal;
+                    }
 
                     td.appendChild(input);
                     tr.appendChild(td);
