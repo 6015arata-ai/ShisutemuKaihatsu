@@ -143,6 +143,7 @@
 
         /* 8. その他 */
         #live-clock { font-family: 'Courier New', monospace; }
+        .self-member-row { background-color: #f4f8ff; }
     </style>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
@@ -183,27 +184,40 @@
         </div>
     </nav>
 
-    <div class="container">
+    <div class="container pb-5">
         
         <ul class="nav nav-tabs mb-4">
             <li class="nav-item">
                 <a class="nav-link active" th:href="@{/partner}">🏠 ホーム (打刻)</a>
             </li>
             <li class="nav-item">
+                <a class="nav-link" th:href="@{/partner/shift/confirmed}">✅ シフト確認</a>
+            </li>
+            <li class="nav-item">
                 <a class="nav-link" th:href="@{/partner/shift/request}">
-                    <span>📅 シフト申請</span>
+                    <span>📅 シフト・有給申請</span>
                 </a>
             </li>
         </ul>
 
         <!-- 来月分シフト未提出アラート -->
-        <div th:if="${showShiftAlert}" class="alert alert-danger d-flex align-items-center mb-4 shadow-sm border-0" role="alert" style="border-left: 6px solid #dc3545; background-color: #fff5f5;">
-            <i class="bi bi-exclamation-triangle-fill fs-3 text-danger me-3"></i>
+        <div th:if="${showShiftAlert}"
+             th:classappend="${showDeadlineOverdue} ? 'alert-danger' : 'alert-warning'"
+             class="alert d-flex align-items-center mb-4 shadow-sm border-0"
+             role="alert"
+             th:style="${showDeadlineOverdue} ? 'border-left: 6px solid #dc3545; background-color: #fff5f5;' : 'border-left: 6px solid #ffc107; background-color: #fffbea;'">
+            <i class="bi fs-3 me-3" th:classappend="${showDeadlineOverdue} ? 'bi-exclamation-triangle-fill text-danger' : 'bi-clock-fill text-warning'"></i>
             <div>
-                <h5 class="alert-heading fw-bold m-0 mb-1 text-danger" style="font-size: 1.1rem;">⚠️ 来月分のシフトが未提出です</h5>
+                <h5 class="alert-heading fw-bold m-0 mb-1"
+                    th:classappend="${showDeadlineOverdue} ? 'text-danger' : 'text-dark'"
+                    style="font-size: 1.1rem;">
+                    ⚠️ <span th:text="${shiftAlertTitle}"></span>
+                </h5>
                 <p class="m-0 small text-dark">
-                    <strong th:text="${alertMonth}"></strong> 分の希望シフトデータがまだ送信されていません。
-                    25日を過ぎていますので、至急 <a th:href="@{/partner/shift/request(month=${alertMonth})}" class="alert-link text-decoration-underline fw-bold text-danger">📅 シフト申請画面</a> から希望時間を入力して送信してください。
+                    <strong th:text="${alertMonth}"></strong> 分の希望シフトがまだ完了していません。
+                    <a th:href="@{/partner/shift/request(month=${alertMonth})}"
+                       class="alert-link text-decoration-underline fw-bold"
+                       th:classappend="${showDeadlineOverdue} ? 'text-danger' : 'text-dark'">📅 シフト申請画面</a> から入力して送信してください。
                 </p>
             </div>
         </div>
@@ -220,6 +234,22 @@
                 </h5>
                 <p class="m-0 small text-dark" th:text="${clockAlertMessage}">
                     打刻を確認してください。
+                </p>
+            </div>
+        </div>
+
+        <!-- 本日有給登録の注意表示 -->
+        <div th:if="${todayPaidLeave}"
+             class="alert alert-info d-flex align-items-center mb-4 shadow-sm border-0"
+             role="alert"
+             style="border-left: 6px solid #0dcaf0; background-color: #f0faff;">
+            <i class="bi bi-info-circle-fill fs-3 text-info me-3"></i>
+            <div>
+                <h5 class="alert-heading fw-bold m-0 mb-1 text-dark">
+                    ℹ️ 本日は 有給休暇日 です
+                </h5>
+                <p class="m-0 small text-dark">
+                    打刻を行う前にご確認ください。
                 </p>
             </div>
         </div>
@@ -247,11 +277,11 @@
             <div class="h3 text-primary fw-bold mb-4" id="live-clock">00:00:00</div>
             <div class="d-flex justify-content-center gap-3 flex-wrap">
                 
-                <!-- 出勤フォーム（勤務場所付き） -->
+                <!-- 出勤フォーム（本日の勤務場所付き） -->
                 <form action="/partner/attendance/clock" method="post" onsubmit="return singleSubmit(this)" class="border p-3 rounded bg-white shadow-sm" th:if="${status == 'OFF'}">
                     <input type="hidden" name="type" value="0">
                     <div class="mb-3 text-start">
-                        <label for="work_place" class="form-label fw-bold small text-muted">勤務場所 <span class="text-danger">*必須</span></label>
+                        <label for="work_place" class="form-label fw-bold small text-muted">本日の勤務場所 <span class="text-danger">*必須</span></label>
                         <input type="text" id="work_place" name="work_place" class="form-control" maxlength="100" required placeholder="本社、リモート など">
                     </div>
                     <button type="submit" class="btn btn-primary btn-lg px-5 shadow-sm fw-bold w-100">出勤</button>
@@ -282,43 +312,194 @@
             </div>
         </div>
 
-        <div class="card shadow-sm border-0 mb-4 search-container">
-            <div class="card-body py-3">
-                <form action="/partner" method="get" id="searchForm" class="d-flex align-items-center justify-content-center gap-3 flex-wrap">
-                    <label for="rangePicker" class="fw-bold text-dark m-0">表示期間切り替え：</label>
-                    <input type="text" id="rangePicker" class="form-control shadow-sm w-auto text-center fw-bold" placeholder="期間をドラッグまたは選択">
-                    <input type="hidden" id="startDate" name="startDate" th:value="${startDate}">
-                    <input type="hidden" id="endDate" name="endDate" th:value="${endDate}">
-                </form>
-            </div>
-        </div>
+        <!-- 自分の勤務履歴 / 同部署メンバーの本日状況 / 全社員の所属拠点・連絡先 タブ -->
+        <ul class="nav nav-tabs mb-3" id="partnerHistoryTabs" role="tablist">
+            <li class="nav-item" role="presentation">
+                <button class="nav-link active" id="my-history-tab" data-bs-toggle="tab"
+                        data-bs-target="#my-history-pane" type="button" role="tab">
+                    📅 自分の勤務履歴
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link" id="dept-status-tab" data-bs-toggle="tab"
+                        data-bs-target="#dept-status-pane" type="button" role="tab">
+                    👥 同部署メンバーの本日状況
+                    <span class="badge bg-secondary ms-1" th:text="${myDepartment}">未設定</span>
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link" id="all-members-tab" data-bs-toggle="tab"
+                        data-bs-target="#all-members-pane" type="button" role="tab">
+                    🏢 全社員の所属拠点・連絡先
+                </button>
+            </li>
+        </ul>
 
-        <div class="card shadow-sm border-0">
-            <div class="card-header bg-white py-3">
-                <h5 class="card-title mb-0 fw-bold">📅 <span th:text="${titleLabel}"></span> 勤務履歴</h5>
+        <div class="tab-content" id="partnerHistoryTabContent">
+
+            <!-- タブ1：自分の勤務履歴 -->
+            <div class="tab-pane fade show active" id="my-history-pane" role="tabpanel">
+                <div class="card shadow-sm border-0 mb-4 search-container">
+                    <div class="card-body py-3">
+                        <form action="/partner" method="get" id="searchForm" class="d-flex align-items-center justify-content-center gap-3 flex-wrap">
+                            <label for="rangePicker" class="fw-bold text-dark m-0">表示期間切り替え：</label>
+                            <input type="text" id="rangePicker" class="form-control shadow-sm w-auto text-center fw-bold" placeholder="期間をドラッグまたは選択">
+                            <input type="hidden" id="startDate" name="startDate" th:value="${startDate}">
+                            <input type="hidden" id="endDate" name="endDate" th:value="${endDate}">
+                        </form>
+                    </div>
+                </div>
+
+                <div class="card shadow-sm border-0">
+                    <div class="card-header bg-white py-3">
+                        <h5 class="card-title mb-0 fw-bold">📅 <span th:text="${titleLabel}"></span> 勤務履歴</h5>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0">
+                            <thead class="table-light">
+                                <tr><th>日付</th><th>本日の勤務場所</th><th>出勤</th><th>退勤</th><th>休憩開始</th><th>休憩終了</th><th>実働時間</th><th>残業理由</th></tr>
+                            </thead>
+                            <tbody>
+                                <tr th:each="h : ${myHistories}">
+                                    <td th:text="${#temporals.format(h.startTime, 'yyyy/MM/dd')}"></td>
+                                    <td th:text="${h.workPlace != null ? h.workPlace : '-'}"></td>
+                                    <td th:text="${#temporals.format(h.startTime, 'HH:mm')}" class="fw-bold"></td>
+                                    <td th:text="${h.endTime != null ? #temporals.format(h.endTime, 'HH:mm') : '-'}"></td>
+                                    <td th:text="${h.breakStartTime != null ? #temporals.format(h.breakStartTime, 'HH:mm') : '-'}"></td>
+                                    <td th:text="${h.breakEndTime != null ? #temporals.format(h.breakEndTime, 'HH:mm') : '-'}"></td>
+                                    <td class="fw-bold text-success" th:text="${h.workTime}"></td>
+                                    <td th:text="${h.overtimeReason != null ? h.overtimeReason : '-'}" class="text-truncate" style="max-width: 150px;" th:title="${h.overtimeReason}"></td>
+                                </tr>
+                                <tr th:if="${#lists.isEmpty(myHistories)}">
+                                    <td colspan="8" class="text-center py-4 text-muted">データがありません。</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
             </div>
-            <div class="table-responsive">
-                <table class="table table-hover align-middle mb-0">
-                    <thead class="table-light">
-                        <tr><th>日付</th><th>勤務場所</th><th>出勤</th><th>退勤</th><th>休憩開始</th><th>休憩終了</th><th>実働時間</th><th>残業理由</th></tr>
-                    </thead>
-                    <tbody>
-                        <tr th:each="h : ${myHistories}">
-                            <td th:text="${#temporals.format(h.startTime, 'yyyy/MM/dd')}"></td>
-                            <td th:text="${h.workPlace != null ? h.workPlace : '-'}"></td>
-                            <td th:text="${#temporals.format(h.startTime, 'HH:mm')}" class="fw-bold"></td>
-                            <td th:text="${h.endTime != null ? #temporals.format(h.endTime, 'HH:mm') : '-'}"></td>
-                            <td th:text="${h.breakStartTime != null ? #temporals.format(h.breakStartTime, 'HH:mm') : '-'}"></td>
-                            <td th:text="${h.breakEndTime != null ? #temporals.format(h.breakEndTime, 'HH:mm') : '-'}"></td>
-                            <td class="fw-bold text-success" th:text="${h.workTime}"></td>
-                            <td th:text="${h.overtimeReason != null ? h.overtimeReason : '-'}" class="text-truncate" style="max-width: 150px;" th:title="${h.overtimeReason}"></td>
-                        </tr>
-                        <tr th:if="${#lists.isEmpty(myHistories)}">
-                            <td colspan="8" class="text-center py-4 text-muted">データがありません。</td>
-                        </tr>
-                    </tbody>
-                </table>
+
+            <!-- タブ2：同部署メンバーの本日状況（確定出勤予定） -->
+            <div class="tab-pane fade" id="dept-status-pane" role="tabpanel">
+                <div class="card shadow-sm border-0">
+                    <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <div>
+                            <h5 class="card-title mb-0 fw-bold">
+                                👥 所属部署（<span th:text="${myDepartment}">未設定</span>）の本日確定出勤予定・状況
+                            </h5>
+                            <small class="text-muted">確定シフトで本日出勤予定（休み・有給以外）のメンバーの予定時間・勤怠状況・本日の勤務場所・連絡先です。</small>
+                        </div>
+                        <span class="badge bg-light text-dark border"
+                              th:text="'出勤予定：' + ${departmentMembers != null ? #lists.size(departmentMembers) : 0} + '名'">出勤予定：0名</span>
+                    </div>
+
+                    <div th:if="${myDepartment == '未設定'}" class="alert alert-warning rounded-0 m-0 py-2 small">
+                        <i class="bi bi-info-circle me-1"></i>
+                        現在、所属部署が「未設定」のため自分の情報のみ表示しています。管理者に部署設定を依頼すると同部署メンバーが表示されます。
+                    </div>
+
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th style="width: 22%;">氏名 (ID)</th>
+                                    <th style="width: 15%;">本日予定</th>
+                                    <th style="width: 14%;">当日の勤怠状況</th>
+                                    <th style="width: 17%;">本日の勤務場所</th>
+                                    <th style="width: 15%;">電話番号</th>
+                                    <th style="width: 17%;">メールアドレス</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr th:each="m : ${departmentMembers}"
+                                    th:classappend="${m['isSelf']} ? 'self-member-row' : ''">
+                                    <td>
+                                        <span class="fw-bold text-dark" th:text="${m['name']}">氏名</span>
+                                        <span class="text-muted small ms-1" th:text="'(' + ${m['userId']} + ')'">(1001)</span>
+                                        <span th:if="${m['isSelf']}" class="badge bg-primary ms-1">自分</span>
+                                    </td>
+                                    <td class="fw-bold text-dark" th:text="${m['shiftTime']}">09:00 - 18:00</td>
+                                    <td>
+                                        <span class="badge"
+                                              th:classappend="${m['statusCode'] == 'WORK' ? 'bg-primary' : (m['statusCode'] == 'REST' ? 'bg-warning text-dark' : (m['statusCode'] == 'DONE' ? 'bg-secondary' : 'bg-light text-dark border'))}"
+                                              th:text="${m['statusLabel']}">未出勤</span>
+                                    </td>
+                                    <td th:text="${m['todayWorkPlace']}">-</td>
+                                    <td>
+                                        <a th:if="${m['telephoneNum'] != '-'}" th:href="'tel:' + ${m['telephoneNum']}"
+                                           class="text-decoration-none" th:text="${m['telephoneNum']}">090-0000-0000</a>
+                                        <span th:if="${m['telephoneNum'] == '-'}" class="text-muted">-</span>
+                                    </td>
+                                    <td>
+                                        <a th:if="${m['mailAddress'] != '-'}" th:href="'mailto:' + ${m['mailAddress']}"
+                                           class="text-decoration-none" th:text="${m['mailAddress']}">user@example.com</a>
+                                        <span th:if="${m['mailAddress'] == '-'}" class="text-muted">-</span>
+                                    </td>
+                                </tr>
+                                <tr th:if="${departmentMembers == null or #lists.isEmpty(departmentMembers)}">
+                                    <td colspan="6" class="text-center py-4 text-muted">本日の確定出勤予定メンバーはいません。</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
             </div>
+
+            <!-- タブ3：全社員の所属拠点・連絡先 -->
+            <div class="tab-pane fade" id="all-members-pane" role="tabpanel">
+                <div class="card shadow-sm border-0">
+                    <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <div>
+                            <h5 class="card-title mb-0 fw-bold">
+                                🏢 全社員の所属拠点・連絡先一覧
+                            </h5>
+                            <small class="text-muted">部署・休みや有給の有無にかかわらず、全ユーザーの所属拠点と連絡先を確認できます。</small>
+                        </div>
+                        <span class="badge bg-light text-dark border"
+                              th:text="'全社員：' + ${allMembersDirectory != null ? #lists.size(allMembersDirectory) : 0} + '名'">全社員：0名</span>
+                    </div>
+
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th style="width: 22%;">氏名 (ID)</th>
+                                    <th style="width: 16%;">部署</th>
+                                    <th style="width: 20%;">所属拠点</th>
+                                    <th style="width: 18%;">電話番号</th>
+                                    <th style="width: 24%;">メールアドレス</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr th:each="m : ${allMembersDirectory}"
+                                    th:classappend="${m['isSelf']} ? 'self-member-row' : ''">
+                                    <td>
+                                        <span class="fw-bold text-dark" th:text="${m['name']}">氏名</span>
+                                        <span class="text-muted small ms-1" th:text="'(' + ${m['userId']} + ')'">(1001)</span>
+                                        <span th:if="${m['isSelf']}" class="badge bg-primary ms-1">自分</span>
+                                    </td>
+                                    <td th:text="${m['department']}">未設定</td>
+                                    <td th:text="${m['baseWorkPlace']}">-</td>
+                                    <td>
+                                        <a th:if="${m['telephoneNum'] != '-'}" th:href="'tel:' + ${m['telephoneNum']}"
+                                           class="text-decoration-none" th:text="${m['telephoneNum']}">090-0000-0000</a>
+                                        <span th:if="${m['telephoneNum'] == '-'}" class="text-muted">-</span>
+                                    </td>
+                                    <td>
+                                        <a th:if="${m['mailAddress'] != '-'}" th:href="'mailto:' + ${m['mailAddress']}"
+                                           class="text-decoration-none" th:text="${m['mailAddress']}">user@example.com</a>
+                                        <span th:if="${m['mailAddress'] == '-'}" class="text-muted">-</span>
+                                    </td>
+                                </tr>
+                                <tr th:if="${allMembersDirectory == null or #lists.isEmpty(allMembersDirectory)}">
+                                    <td colspan="5" class="text-center py-4 text-muted">表示できる社員情報がありません。</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
         </div>
     </div>
 
