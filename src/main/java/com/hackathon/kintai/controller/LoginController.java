@@ -61,43 +61,6 @@ public class LoginController {
         return "現在のセッションをリセットしました。";
     }
 
-    @GetMapping("/forgot-password")
-    public String forgotPasswordPage() {
-        return "forgot-password";
-    }
-
-    @PostMapping("/reset-password")
-    public String resetPassword(@RequestParam String userId,
-                                @RequestParam String name,
-                                @RequestParam String newPassword,
-                                @RequestParam String confirmPassword) {
-
-        User user = userRepo.findByUserId(userId).orElse(null);
-
-        if (user == null) {
-            return "redirect:/forgot-password?error=user_not_found";
-        }
-        if (!user.getName().equals(name)) {
-            return "redirect:/forgot-password?error=name_mismatch";
-        }
-
-        if (newPassword.matches(".*[^\\x21-\\x7e].*")) {
-            return "redirect:/forgot-password?error=invalid_characters";
-        }
-
-        if (!newPassword.equals(confirmPassword)) {
-            return "redirect:/forgot-password?error=password_mismatch";
-        }
-        if (newPassword.equals(user.getPasswordHash())) {
-            return "redirect:/forgot-password?error=same_as_old";
-        }
-
-        user.setPasswordHash(newPassword);
-        userRepo.save(user);
-
-        return "redirect:/?reset_success=true";
-    }
-
     @GetMapping("/change-lang")
     public String changeLanguage(@RequestParam("locale") String locale,
                                  @RequestParam(value = "redirect", defaultValue = "/") String redirect) {
