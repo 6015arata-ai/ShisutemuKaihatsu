@@ -299,6 +299,9 @@
             </th:block>
         </span>
         <div class="d-flex gap-2">
+            <a th:href="@{/admin/reset-password}" class="btn btn-outline-info btn-sm fw-bold">
+                <i class="bi bi-key me-1"></i>従業員パスワード変更
+            </a>
             <a href="/partner" class="btn btn-outline-warning btn-sm fw-bold">⬅ 打刻画面へ</a>
             <a href="/logout" class="btn btn-outline-light btn-sm">ログアウト</a>
         </div>
@@ -387,6 +390,12 @@
                                 <div class="text-secondary small">拠点: <span th:text="${u.workPlace != null ? u.workPlace : '未設定'}"></span></div>
                             </div>
                             <div class="d-flex flex-column gap-1">
+                                <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size: 0.75rem;"
+                                    data-bs-toggle="modal" data-bs-target="#nameModal"
+                                    th:data-id="${u.userId}" th:data-name="${u.name}"
+                                    onclick="setNameTarget(this)">
+                                    氏名変更
+                                </button>
                                 <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2" style="font-size: 0.75rem;"
                                     data-bs-toggle="modal" data-bs-target="#departmentModal"
                                     th:data-id="${u.userId}" th:data-name="${u.name}"
@@ -636,8 +645,7 @@
                                             <tbody id="shiftTableBody">
                                                 <th:block th:each="u : ${userList}">
                                                     <tr th:data-user-id="${u.userId}" data-type="in">
-                                                        <td class="sticky-col-name" rowspan="2" th:text="${u.name}">従業員名
-                                                        </td>
+                                                        <td class="sticky-col-name" rowspan="2" th:text="${u.name}">従業員名</td>
                                                         <td class="sticky-col-io text-primary fw-bold">入</td>
                                                     </tr>
                                                     <tr th:data-user-id="${u.userId}" data-type="out">
@@ -780,6 +788,39 @@
         </div>
     </div>
 
+    <!-- 氏名変更（改姓・結婚など）モーダル -->
+    <div class="modal fade" id="nameModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <form action="/admin/update-name" method="post">
+                    <input type="hidden" name="filterUserId" th:value="${selectedUserId}">
+                    <input type="hidden" name="filterMonth" th:value="${selectedMonth}">
+                    <input type="hidden" name="filterStartDate" th:value="${selectedStartDate}">
+                    <input type="hidden" name="filterEndDate" th:value="${selectedEndDate}">
+                    <input type="hidden" name="targetId" id="nameTargetId">
+                    <div class="modal-header">
+                        <h5 class="modal-title fw-bold">氏名変更（改姓・結婚など）</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div class="mb-2 small text-muted">
+                            現在の登録氏名：<strong id="currentNameDisplay"></strong>
+                        </div>
+                        <div class="mb-3">
+                            <label for="newNameInput" class="form-label small fw-bold">新しい氏名</label>
+                            <input type="text" name="newName" id="newNameInput" class="form-control form-control-sm"
+                                maxlength="20" placeholder="例：山田 花子" required>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">キャンセル</button>
+                        <button type="submit" class="btn btn-primary btn-sm fw-bold">氏名を更新</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
     <!-- 所属編集モーダル -->
     <div class="modal fade" id="departmentModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog">
@@ -840,7 +881,7 @@
         </div>
     </div>
 
-    <!-- 確定シフト用クイック入力バー（希望シフト作成時と同じ候補） -->
+    <!-- 確定シフト用クイック入力バー -->
     <div id="shiftQuickToolbar" class="shift-quick-toolbar" role="toolbar" aria-label="確定シフトクイック入力">
         <button type="button" class="btn btn-danger btn-sm py-0 px-2 fw-bold" data-preset="">消去</button>
         <button type="button" class="btn btn-outline-dark btn-sm py-0 px-2 fw-bold" data-preset="08:00">08:00</button>
@@ -862,7 +903,6 @@
         let currentPeriodSection = 1;
         const weekDaysJa = ['日', '月', '火', '水', '木', '金', '土'];
 
-        // 上表（希望シフト・変更不可）と下表（確定シフト・希望初期値＋確定上書き）
         const dbRequestShifts = /*[[${savedShifts}]]*/ {};
         const dbConfirmedShifts = /*[[${savedConfirmedShifts}]]*/ {};
         const dbApprovedLeaves = /*[[${approvedPaidLeaveMap}]]*/ {};
@@ -1020,7 +1060,6 @@
                     const currentInput = activeShiftInput;
                     const match = currentInput.name.match(/^shift_(in|out)_(.+?)_(\d{4}-\d{2})_(\d+)$/);
 
-                    // 「休み」を選んだ場合：その日の出勤・退勤の両方を「休み」にしてバーを閉じる
                     if (val === '休み' && match) {
                         const inName = `shift_in_${match[2]}_${match[3]}_${match[4]}`;
                         const outName = `shift_out_${match[2]}_${match[3]}_${match[4]}`;
@@ -1040,24 +1079,20 @@
                         return;
                     }
 
-                    // 通常の時刻・消去入力
                     currentInput.value = val;
                     temporaryShiftStorage[currentInput.name] = val;
                     currentInput.dispatchEvent(new Event('change', { bubbles: true }));
 
-                    // 「消去」の場合はそのセルにとどまる
                     if (val === '') {
                         return;
                     }
 
-                    // 出勤（in）で押した場合 → 同じ日の退勤（out）へ移動
                     if (match && match[1] === 'in') {
                         if (moveToOutCellForSameDay(currentInput)) {
                             return;
                         }
                     }
 
-                    // 退勤（out）で押した場合（または移動先がない場合） → バーを閉じる
                     hideQuickToolbar();
                 });
 
@@ -1110,6 +1145,13 @@
             document.querySelectorAll('.attendance-checkbox').forEach(cb => {
                 cb.checked = source.checked;
             });
+        }
+
+        function setNameTarget(btn) {
+            const currentName = btn.getAttribute('data-name') || '';
+            document.getElementById('nameTargetId').value = btn.getAttribute('data-id');
+            document.getElementById('currentNameDisplay').textContent = currentName;
+            document.getElementById('newNameInput').value = currentName;
         }
 
         function setDepartmentTarget(btn) {
@@ -1166,7 +1208,6 @@
             const startDay = currentPeriodSection === 1 ? 1 : 16;
             const endDay = currentPeriodSection === 1 ? Math.min(15, lastDay) : lastDay;
 
-            // 1. 上表（希望シフト・変更不可）の描画
             const reqHeaderDays = document.getElementById('reqTableHeaderDays');
             const reqHeaderSub = document.getElementById('reqTableHeaderSub');
             if (reqHeaderDays && reqHeaderSub) {
@@ -1207,10 +1248,11 @@
                 }
             });
 
-            // 2. 下表（確定シフト・初期値に希望シフト反映＆編集可）の描画
             const headerDays = document.getElementById('tableHeaderDays');
             const headerSub = document.getElementById('tableHeaderSub');
-            buildDateHeaders(year, month, startDay, endDay, headerDays, headerSub);
+            if (headerDays && headerSub) {
+                buildDateHeaders(year, month, startDay, endDay, headerDays, headerSub);
+            }
 
             const rows = document.querySelectorAll('#shiftTableBody tr');
             rows.forEach(tr => {
@@ -1220,7 +1262,7 @@
                 }
 
                 const type = tr.getAttribute('data-type');
-                const uid = tr.getAttribute('data-user-id') || 'minus';
+                const uid = tr.getAttribute('data-user-id');
 
                 for (let d = startDay; d <= endDay; d++) {
                     const dateObj = new Date(year, month - 1, d);
@@ -1230,33 +1272,41 @@
                     const td = document.createElement('td');
                     td.className = `date-cell ${bgClass}`;
 
-                    const inputName = (type === 'minus')
-                        ? `shift_minus_minus_${monthInput.value}_${d}`
-                        : `shift_${type}_${uid}_${monthInput.value}_${d}`;
+                    if (type === 'minus') {
+                        const minusKey = `shift_minus_minus_${monthInput.value}_${d}`;
+                        const minusVal = temporaryShiftStorage[minusKey] !== undefined
+                            ? temporaryShiftStorage[minusKey]
+                            : ((dbConfirmedShifts && dbConfirmedShifts[minusKey] != null) ? String(dbConfirmedShifts[minusKey]) : '');
 
-                    const isApprovedLeave = (type !== 'minus') && isApprovedLeaveCell(uid, monthInput.value, d);
-
-                    const input = document.createElement('input');
-                    input.type = 'text';
-                    input.className = 'shift-input';
-                    input.name = inputName;
-
-                    if (isApprovedLeave) {
-                        input.value = '有給';
-                        input.readOnly = true;
-                        input.tabIndex = -1;
-                        input.setAttribute('data-locked-leave', 'true');
-                        input.classList.add('shift-leave-locked');
-                        td.classList.add('shift-leave-locked');
+                        const input = document.createElement('input');
+                        input.type = 'text';
+                        input.className = 'shift-input';
+                        input.name = minusKey;
+                        input.value = minusVal;
+                        input.placeholder = '-';
+                        td.appendChild(input);
                     } else {
-                        const rawSavedVal = dbConfirmedShifts ? dbConfirmedShifts[inputName] : '';
-                        const savedVal = (inputName in temporaryShiftStorage)
-                            ? temporaryShiftStorage[inputName]
-                            : (rawSavedVal != null ? String(rawSavedVal) : '');
-                        input.value = savedVal;
+                        const name = `shift_${type}_${uid}_${monthInput.value}_${d}`;
+                        const lockedByLeave = isApprovedLeaveCell(uid, monthInput.value, d);
+                        const val = lockedByLeave
+                            ? '有給'
+                            : (temporaryShiftStorage[name] !== undefined
+                                ? temporaryShiftStorage[name]
+                                : ((dbConfirmedShifts && dbConfirmedShifts[name] != null) ? String(dbConfirmedShifts[name]) : ''));
+
+                        const input = document.createElement('input');
+                        input.type = 'text';
+                        input.className = lockedByLeave ? 'shift-input shift-leave-locked' : 'shift-input';
+                        input.name = name;
+                        input.value = val;
+                        input.placeholder = '-';
+                        if (lockedByLeave) {
+                            input.readOnly = true;
+                            input.setAttribute('data-locked-leave', 'true');
+                        }
+                        td.appendChild(input);
                     }
 
-                    td.appendChild(input);
                     tr.appendChild(td);
                 }
             });

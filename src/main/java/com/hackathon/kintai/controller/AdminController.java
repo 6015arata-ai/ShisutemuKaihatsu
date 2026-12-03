@@ -395,6 +395,81 @@ model.addAttribute("employeeList", employeeList);
         return "admin_dash";
     }
 
+    @GetMapping("/reset-password")
+    public String resetPasswordPage(HttpSession session, HttpServletResponse response) {
+        if (isInvalidAdminSession(session)) return "redirect:/?error=already_logged_in";
+        setNoCacheHeaders(response);
+       return "forgot-password";
+    }
+
+   @PostMapping("/reset-password")
+    public String resetPassword(@RequestParam String userId,
+                                @RequestParam String name,
+                                @RequestParam String newPassword,
+                                @RequestParam String confirmPassword,
+                                HttpSession session,
+                                HttpServletResponse response,
+                                RedirectAttributes redirectAttributes) {
+        if (isInvalidAdminSession(session)) return "redirect:/?error=already_logged_in";
+        setNoCacheHeaders(response);
+
+        User user = userRepo.findById(userId).orElse(null);
+        if (user == null) {
+            return "redirect:/admin/reset-password?error=user_not_found";
+        }
+        if (user.getName() == null || !user.getName().equals(name.trim())) {
+            return "redirect:/admin/reset-password?error=name_mismatch";
+        }
+        if (newPassword == null || !newPassword.matches("^[A-Za-z0-9]+$")) {
+            return "redirect:/admin/reset-password?error=invalid_characters";
+        }
+        if (!newPassword.equals(confirmPassword)) {
+            return "redirect:/admin/reset-password?error=password_mismatch";
+        }
+        if (newPassword.equals(user.getPasswordHash())) {
+            return "redirect:/admin/reset-password?error=same_as_old";
+        }
+
+        user.setPasswordHash(newPassword);
+        userRepo.save(user);
+
+        redirectAttributes.addFlashAttribute("success", user.getName() + "（" + user.getUserId() + "）のパスワードを更新しました。");
+        return "redirect:/admin/reset-password";
+    }
+
+    @PostMapping("/update-name")
+    public String updateName(HttpSession session, HttpServletResponse response,
+                             @RequestParam String targetId,
+                             @RequestParam String newName,
+                             @RequestParam(required = false) String filterUserId,
+                             @RequestParam(required = false) String filterMonth,
+                             @RequestParam(required = false) String filterStartDate,
+                             @RequestParam(required = false) String filterEndDate,
+                             RedirectAttributes redirectAttributes) {
+        if (isInvalidAdminSession(session)) return "redirect:/?error=already_logged_in";
+        setNoCacheHeaders(response);
+
+        String trimmedName = (newName == null) ? "" : newName.trim();
+        if (trimmedName.isEmpty()) {
+            redirectAttributes.addFlashAttribute("error", "【エラー】名前を入力してください。");
+            keepFilters(redirectAttributes, filterUserId, filterMonth, filterStartDate, filterEndDate);
+            return "redirect:/admin";
+        }
+
+        User targetUser = userRepo.findById(targetId).orElse(null);
+        if (targetUser != null) {
+            String oldName = targetUser.getName();
+            targetUser.setName(trimmedName);
+            userRepo.save(targetUser);
+            redirectAttributes.addFlashAttribute("success", "名前を「" + oldName + "」から「" + trimmedName + "」に更新しました。");
+        } else {
+            redirectAttributes.addFlashAttribute("error", "【エラー】対象ユーザーが見つかりませんでした。");
+        }
+
+        keepFilters(redirectAttributes, filterUserId, filterMonth, filterStartDate, filterEndDate);
+        return "redirect:/admin";
+    }
+
     @PostMapping("/register")
     public String register(HttpSession session, HttpServletResponse response,
                            @RequestParam String name,
