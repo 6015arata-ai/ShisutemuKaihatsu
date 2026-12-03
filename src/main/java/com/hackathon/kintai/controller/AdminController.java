@@ -101,6 +101,106 @@ public class AdminController {
         }
     }
 
+// 勤務時間を「○時間○分」の形式に変換
+private String formatWorkMinutes(long minutes) {
+    long hours = minutes / 60;
+    long remainingMinutes = minutes % 60;
+
+    return hours + "時間" + remainingMinutes + "分";
+}
+
+// =====================================================
+// 勤務時間集計画面
+// =====================================================
+@GetMapping("/work-hours")
+public String workHours(HttpSession session,
+                        HttpServletResponse response,
+                        Model model,
+                        @RequestParam(name = "userId", required = false) String userId,
+                        @RequestParam(name = "month", required = false) String month) {
+
+    // 管理者チェック
+    if (isInvalidAdminSession(session)) {
+        return "redirect:/?error=already_logged_in";
+    }
+
+    setNoCacheHeaders(response);
+
+    // 従業員一覧を取得（管理者を除外）
+    // 登録されている全ユーザーを取得
+List<User> employeeList = userRepo.findAll();
+
+model.addAttribute("employeeList", employeeList);
+
+    // 初期表示は今月
+    if (month == null || month.isEmpty()) {
+        month = YearMonth.now().toString();
+    }
+
+    YearMonth yearMonth = YearMonth.parse(month);
+
+    LocalDateTime startDateTime = yearMonth.atDay(1).atStartOfDay();
+    LocalDateTime endDateTime = yearMonth.atEndOfMonth()
+            .plusDays(1).atStartOfDay().minusNanos(1);
+
+    // 初期状態
+    List<Attendance> workHistories = List.of();
+    long totalWorkMinutes = 0;
+    String selectedUserName = "";
+
+    // ユーザーが選択されている場合
+    if (userId != null && !userId.isEmpty()) {
+
+        User selectedUser = userRepo.findById(userId).orElse(null);
+
+        // PARTNER社員のみ集計対象
+        if (selectedUser != null) {
+
+            selectedUserName = selectedUser.getName();
+
+            // 指定した社員・指定した月の勤怠データを取得
+            workHistories =
+                    attendanceRepo.findAllByUserIdAndStartTimeBetweenOrderByStartTimeDesc(
+                            userId,
+                            startDateTime,
+                            endDateTime
+                    );
+
+            // 月間の実勤務時間を計算
+            for (Attendance attendance : workHistories) {
+
+                if (attendance.getStartTime() != null
+                        && attendance.getEndTime() != null) {
+
+                    long minutes = Duration.between(
+                            attendance.getStartTime(),
+                            attendance.getEndTime()
+                    ).toMinutes();
+
+                    // 休憩時間を差し引く
+                    minutes -= attendance.getCalculatedBreakMinutes();
+
+                    if (minutes > 0) {
+                        totalWorkMinutes += minutes;
+                    }
+                }
+            }
+        } else {
+            userId = "";
+        }
+    }
+
+    // 画面に渡すデータ
+    model.addAttribute("workHistories", workHistories);
+    model.addAttribute("selectedUserId", userId);
+    model.addAttribute("selectedMonth", month);
+    model.addAttribute("selectedUserName", selectedUserName);
+
+    model.addAttribute("totalWorkMinutes", totalWorkMinutes);
+    model.addAttribute("monthlyTotal", formatWorkMinutes(totalWorkMinutes));
+
+    return "work_hours";
+}
     private boolean isApprovedPaidLeave(Shift s) {
         if (s == null || s.getLeaveType() == null) return false;
         return "有給(承認)".equals(s.getLeaveType().trim());

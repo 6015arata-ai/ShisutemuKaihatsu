@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>勤務時間集計 | K-PRO</title>
+
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
+        rel="stylesheet">
+
+    <style>
+        body {
+            background-color: #f4f6f9;
+            font-family: "Noto Sans JP", sans-serif;
+        }
+
+        .header {
+            background-color: #172b4d;
+            color: white;
+            padding: 20px 30px;
+        }
+
+        .header h2 {
+            margin: 0;
+            font-weight: bold;
+        }
+
+        .container-main {
+            max-width: 1100px;
+            margin: 40px auto;
+        }
+
+        .card {
+            border: none;
+            border-radius: 12px;
+            box-shadow: 0 3px 12px rgba(0, 0, 0, 0.06);
+            margin-bottom: 25px;
+        }
+
+        .card-title {
+            font-weight: bold;
+            color: #172b4d;
+        }
+
+        .total-box {
+            background-color: #e8f0fe;
+            border-radius: 12px;
+            padding: 25px;
+            text-align: center;
+        }
+
+        .total-time {
+            font-size: 32px;
+            font-weight: bold;
+            color: #2457a6;
+        }
+
+        table th {
+            background-color: #edf1f7 !important;
+            white-space: nowrap;
+        }
+
+        .back-button {
+            color: white;
+            text-decoration: none;
+            border: 1px solid white;
+            padding: 8px 16px;
+            border-radius: 6px;
+        }
+
+        .back-button:hover {
+            background-color: white;
+            color: #172b4d;
+        }
+    </style>
+</head>
+
+<body>
+
+    <!-- ヘッダー -->
+    <div class="header d-flex justify-content-between align-items-center">
+        <div>
+            <h2>K-PRO</h2>
+            <small>勤務時間集計</small>
+        </div>
+
+        <a th:href="@{/admin}" class="back-button">
+            管理者画面へ戻る
+        </a>
+    </div>
+
+    <div class="container-main">
+
+        <!-- 社員・年月の選択 -->
+        <div class="card">
+            <div class="card-body p-4">
+
+                <h4 class="card-title mb-4">勤務時間の検索</h4>
+
+                <form th:action="@{/admin/work-hours}" method="get">
+
+                    <div class="row g-3 align-items-end">
+
+                        <div class="col-md-5">
+                            <label class="form-label">社員を選択</label>
+
+                            <select name="userId" class="form-select" required>
+                                <option value="">社員を選択してください</option>
+
+                                <option th:each="user : ${employeeList}"
+                                        th:value="${user.userId}"
+                                        th:text="${user.name}"
+                                        th:selected="${user.userId == selectedUserId}">
+                                </option>
+                            </select>
+                        </div>
+
+                        <div class="col-md-4">
+                            <label class="form-label">対象年月</label>
+
+                            <input type="month"
+                                   name="month"
+                                   class="form-control"
+                                   th:value="${selectedMonth}"
+                                   required>
+                        </div>
+
+                        <div class="col-md-3">
+                            <button type="submit" class="btn btn-primary w-100">
+                                集計する
+                            </button>
+                        </div>
+
+                    </div>
+
+                </form>
+
+            </div>
+        </div>
+
+        <!-- 月間合計勤務時間 -->
+        <div class="card">
+            <div class="card-body p-4">
+
+                <h4 class="card-title mb-3">月間勤務時間</h4>
+
+                <div th:if="${selectedUserId != null and !selectedUserId.isEmpty()}"
+                     class="total-box">
+
+                    <p class="mb-2">
+                        <span th:text="${selectedUserName}"></span> さんの
+                        <span th:text="${selectedMonth}"></span> の勤務時間
+                    </p>
+
+                    <div class="total-time" th:text="${monthlyTotal}">
+                        0時間0分
+                    </div>
+
+                </div>
+
+                <div th:unless="${selectedUserId != null and !selectedUserId.isEmpty()}"
+                     class="text-muted text-center py-4">
+                    社員と対象年月を選択して「集計する」を押してください。
+                </div>
+
+            </div>
+        </div>
+
+        <!-- 日別勤務時間一覧 -->
+        <div class="card">
+            <div class="card-body p-4">
+
+                <h4 class="card-title mb-4">日別勤務時間一覧</h4>
+
+                <div class="table-responsive">
+
+                    <table class="table table-bordered table-hover text-center align-middle">
+
+                        <thead>
+                            <tr>
+                                <th>勤務日</th>
+                                <th>出勤時刻</th>
+                                <th>退勤時刻</th>
+                                <th>休憩時間</th>
+                                <th>勤務時間</th>
+                            </tr>
+                        </thead>
+
+                        <tbody>
+
+                            <tr th:each="attendance : ${workHistories}">
+
+                                <td th:text="${attendance.workDate != null
+                                    ? #temporals.format(attendance.workDate, 'yyyy/MM/dd')
+                                    : '-'}">
+                                </td>
+
+                                <td th:text="${attendance.startTime != null
+                                    ? #temporals.format(attendance.startTime, 'HH:mm')
+                                    : '-'}">
+                                </td>
+
+                                <td th:text="${attendance.endTime != null
+                                    ? #temporals.format(attendance.endTime, 'HH:mm')
+                                    : '未退勤'}">
+                                </td>
+
+                                <td th:text="${attendance.breakTimeDisplay}">
+                                </td>
+
+                                <td th:text="${attendance.workTime}"
+                                    class="fw-bold">
+                                </td>
+
+                            </tr>
+
+                            <tr th:if="${selectedUserId != null and !selectedUserId.isEmpty()
+                                and #lists.isEmpty(workHistories)}">
+
+                                <td colspan="5" class="text-muted py-4">
+                                    この月の勤務記録はありません。
+                                </td>
+
+                            </tr>
+
+                        </tbody>
+
+                    </table>
+
+                </div>
+
+            </div>
+        </div>
+
+    </div>
+
+</body>
+</html>
