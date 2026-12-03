@@ -519,7 +519,11 @@
                                                 <span class="text-muted small ms-1">実労働:</span>
                                                 <span class="badge bg-success" th:text="${h.workTime ?: '-'}"></span>
                                             </div>
-
+<div th:if="${h.overtimeReason != null and !#strings.isEmpty(#strings.trim(h.overtimeReason))}"
+                                                class="mb-2 px-2 py-1 rounded bg-warning-subtle border border-warning-subtle small text-dark">
+                                                <span class="badge bg-warning text-dark me-1">残業理由</span>
+                                                <span th:text="${h.overtimeReason}"></span>
+                                            </div>
                                             <div class="edit-panel shadow-sm w-100">
                                                 <form action="/admin/edit" method="post"
                                                     class="d-flex flex-wrap align-items-center gap-2 m-0">

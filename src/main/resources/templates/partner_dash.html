@@ -298,17 +298,12 @@
                     <button type="submit" class="btn btn-lg px-4 shadow-sm fw-bold h-100" th:classappend="${status == 'REST' ? 'btn-success' : 'btn-secondary opacity-50'}" th:disabled="${status != 'REST'}">休憩戻り</button>
                 </form>
 
-                <!-- 退勤フォーム（残業理由付き） -->
-                <form action="/partner/attendance/clock" method="post" onsubmit="return singleSubmit(this)" class="border p-3 rounded bg-white shadow-sm" th:if="${status == 'WORK'}">
+             <!-- 退勤フォーム -->
+                <form action="/partner/attendance/clock" method="post" onsubmit="return singleSubmit(this)" th:if="${status == 'WORK'}" class="m-0">
                     <input type="hidden" name="type" value="1">
-                    <div class="mb-3 text-start">
-                        <label for="overtime_reason" class="form-label fw-bold small text-muted">残業理由 <span class="text-secondary">(任意)</span></label>
-                        <textarea id="overtime_reason" name="overtime_reason" class="form-control" rows="2" maxlength="500" placeholder="残業理由を入力"></textarea>
-                    </div>
-                    <button type="submit" class="btn btn-danger btn-lg px-5 shadow-sm fw-bold w-100">退勤</button>
+                    <button type="submit" class="btn btn-danger btn-lg px-5 py-3 shadow-sm fw-bold">退勤</button>
                 </form>
-                <button th:if="${status != 'WORK'}" type="button" class="btn btn-secondary btn-lg px-5 opacity-50 fw-bold" disabled>退勤</button>
-
+                <button th:if="${status != 'WORK'}" type="button" class="btn btn-secondary btn-lg px-5 py-3 opacity-50 fw-bold" disabled>退勤</button>
             </div>
         </div>
 
@@ -632,5 +627,54 @@
             bindToggle('toggleConfirmPassword', 'confirmPassword', 'eyeIconConfirm');
         });
     </script>
+    <div class="modal fade" id="overtimeModal" tabindex="-1"
+     data-bs-backdrop="static" data-bs-keyboard="false"
+     aria-labelledby="overtimeModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form th:action="@{/partner/overtime-request}" method="post">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold" id="overtimeModalLabel">残業申請</h5>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted mb-3">
+                        確定シフトの退勤予定時刻（<span th:text="${scheduledEnd}">18:00</span>）を過ぎて退勤しました。
+                        残業理由を入力して申請してください。
+                    </p>
+
+                    <input type="hidden" name="attendanceId" th:value="${overtimeAttendanceId}">
+
+                    <div class="mb-2 small">
+                        <strong>対象日：</strong><span th:text="${overtimeDate}">2026-12-03</span>
+                        ／<strong>退勤時刻：</strong><span th:text="${actualEnd}">19:00</span>
+                        （<span th:text="${overtimeMinutes}">60</span>分超過）
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="overtimeReasonInput" class="form-label fw-bold">残業理由</label>
+                        <textarea id="overtimeReasonInput" name="reason" rows="3" maxlength="500"
+                                  class="form-control" placeholder="残業理由を入力してください" required></textarea>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="submit" class="btn btn-primary w-100">申請する</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script th:inline="javascript">
+    document.addEventListener("DOMContentLoaded", function () {
+        const openModal = /*[[${openOvertimeModal}]]*/ false;
+        if (openModal) {
+            const modalEl = document.getElementById("overtimeModal");
+            if (modalEl && typeof bootstrap !== "undefined" && bootstrap.Modal) {
+                const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+                modal.show();
+            }
+        }
+    });
+</script>
 </body>
 </html>

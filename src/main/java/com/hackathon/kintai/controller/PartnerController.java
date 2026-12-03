@@ -284,7 +284,7 @@ public class PartnerController {
 
         List<Attendance> allHistories = attendanceRepo.findAllByUserIdOrderByStartTimeDesc(user.getUserId());
 
-        // ========================================
+// ========================================
         // 打刻忘れ防止アラート（t_shift を参照）
         // ========================================
         LocalDate todayForAlert = LocalDate.now();
@@ -303,21 +303,34 @@ public class PartnerController {
         List<Shift> todayShifts =
                 shiftRepo.findByUserIdAndTargetMonth(user.getUserId(), currentMonth);
 
-        for (Shift shift : todayShifts) {
-            if ("休み".equals(shift.getLeaveType())) continue;
-            if (shift.getStartTime() != null
-                    && shift.getStartTime().toLocalDate().equals(todayForAlert)) {
-                if (shiftStart == null
-                        || shift.getStartTime().isBefore(shiftStart)) {
-                    shiftStart = shift.getStartTime();
-                }
-            }
+        boolean isPaidLeaveToday = todayShifts.stream()
+                .anyMatch(s -> s.getLeaveType() != null
+                        && s.getLeaveType().trim().contains("有給")
+                        && ((s.getStartTime() != null && s.getStartTime().toLocalDate().equals(todayForAlert))
+                        || (s.getEndTime() != null && s.getEndTime().toLocalDate().equals(todayForAlert))
+                        || (s.getSubmittedAt() != null && s.getSubmittedAt().toLocalDate().equals(todayForAlert))));
 
-            if (shift.getEndTime() != null
-                    && shift.getEndTime().toLocalDate().equals(todayForAlert)) {
-                if (shiftEnd == null
-                        || shift.getEndTime().isAfter(shiftEnd)) {
-                    shiftEnd = shift.getEndTime();
+        if (!isPaidLeaveToday) {
+            for (Shift shift : todayShifts) {
+                String leaveType = (shift.getLeaveType() != null) ? shift.getLeaveType().trim() : "";
+                if ("休み".equals(leaveType) || leaveType.contains("有給")) {
+                    continue;
+                }
+
+                if (shift.getStartTime() != null
+                        && shift.getStartTime().toLocalDate().equals(todayForAlert)) {
+                    if (shiftStart == null
+                            || shift.getStartTime().isBefore(shiftStart)) {
+                        shiftStart = shift.getStartTime();
+                    }
+                }
+
+                if (shift.getEndTime() != null
+                        && shift.getEndTime().toLocalDate().equals(todayForAlert)) {
+                    if (shiftEnd == null
+                            || shift.getEndTime().isAfter(shiftEnd)) {
+                        shiftEnd = shift.getEndTime();
+                    }
                 }
             }
         }
@@ -340,7 +353,6 @@ public class PartnerController {
 
         model.addAttribute("clockAlert", clockAlert);
         model.addAttribute("clockAlertMessage", clockAlertMessage);
-
         // 本日の有給登録チェック（打刻時の注意表示用）
         boolean todayPaidLeave = false;
         String todayPaidLeaveLabel = "";
@@ -488,7 +500,49 @@ public class PartnerController {
 
         return "partner_dash";
     }
+@PostMapping("/overtime-request")
+public String submitOvertimeRequest(
+        @RequestParam(value = "attendanceId", required = false) Long attendanceId,
+        @RequestParam("reason") String reason,
+        HttpSession session,
+        RedirectAttributes ra) {
+    if (isInvalidSession(session)) return "redirect:/?error=already_logged_in";
+    User user = (User) session.getAttribute("user");
 
+    String trimmedReason = (reason != null) ? reason.trim() : "";
+    if (trimmedReason.isEmpty()) {
+        ra.addFlashAttribute("errorMsg", "残業理由を入力してください。");
+        return "redirect:/partner";
+    }
+    if (trimmedReason.length() > 500) {
+        ra.addFlashAttribute("errorMsg", "残業理由は500文字以内で入力してください。");
+        return "redirect:/partner";
+    }
+
+    Attendance target = null;
+    if (attendanceId != null) {
+        target = attendanceRepo.findById(attendanceId)
+                .filter(a -> user.getUserId().equals(a.getUserId()))
+                .orElse(null);
+    }
+    if (target == null) {
+        List<Attendance> histories = attendanceRepo.findAllByUserIdOrderByStartTimeDesc(user.getUserId());
+        target = histories.stream()
+                .filter(a -> a.getEndTime() != null)
+                .findFirst()
+                .orElse(null);
+    }
+
+    if (target != null) {
+        target.setOvertimeReason(trimmedReason);
+        attendanceRepo.save(target);
+        ra.addFlashAttribute("success", "残業理由を登録しました。");
+    } else {
+        ra.addFlashAttribute("errorMsg", "対象の退勤データが見つかりませんでした。");
+    }
+
+    return "redirect:/partner";
+}
     @PostMapping("/attendance/clock")
     public String clockAttendance(
             @RequestParam("type") String type,
@@ -558,11 +612,40 @@ public class PartnerController {
             }
             attendanceRepo.save(active);
 
+            // ここから追加（同じ else if ("1".equals(type)) の中）
+            String workYm = now.format(DateTimeFormatter.ofPattern("yyyy-MM"));
+            LocalDate workDate = now.toLocalDate();
+            List<ConfirmedShift> todayConfirmed = confirmedShiftRepo.findByUserIdAndTargetMonth(user.getUserId(), workYm);
+
+            ConfirmedShift targetShift = todayConfirmed.stream()
+                    .filter(cs -> cs.getStartTime() != null && workDate.equals(cs.getStartTime().toLocalDate()))
+                    .filter(cs -> {
+                        String lt = cs.getLeaveType() != null ? cs.getLeaveType().trim() : "";
+                        return !"休み".equals(lt) && !lt.startsWith("有給");
+                    })
+                    .findFirst()
+                    .orElse(null);
+
+            if (targetShift != null && targetShift.getEndTime() != null && now.isAfter(targetShift.getEndTime())) {
+                DateTimeFormatter hmFmt = DateTimeFormatter.ofPattern("HH:mm");
+                long overtimeMinutes = Duration.between(targetShift.getEndTime(), now).toMinutes();
+
+                ra.addFlashAttribute("openOvertimeModal", Boolean.TRUE);
+                ra.addFlashAttribute("overtimeDate", workDate.toString());
+                ra.addFlashAttribute("scheduledEnd", targetShift.getEndTime().format(hmFmt));
+                ra.addFlashAttribute("actualEnd", now.format(hmFmt));
+                ra.addFlashAttribute("overtimeMinutes", overtimeMinutes);
+                ra.addFlashAttribute("overtimeAttendanceId", active.getId());
+            }
+            // ここまで追加
+
+          
             session.removeAttribute(breakKey);
             ra.addFlashAttribute("success", "退勤打刻しました。");
         }
 
         return "redirect:/partner";
+
     }
 
     @PostMapping("/break-start")
