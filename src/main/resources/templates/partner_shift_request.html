@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>希望シフト申請 | K-PRO</title>
+    <title>希望シフト・有給申請 | K-PRO</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
     <style>
@@ -13,7 +13,7 @@
         .date-cell { min-width: 65px; text-align: center; vertical-align: middle; position: relative; }
         .sat-bg { background-color: #eaf2ff !important; color: #0055ff; }
         .sun-bg { background-color: #ffeaea !important; color: #ff3333; }
-        
+
         /* 📝 シフト入力エリアのコンテナと入力欄 */
         .input-container {
             position: relative;
@@ -22,13 +22,29 @@
             width: 100%;
         }
         .shift-input {
-            width: 100%; border: 1px solid #ddd; text-align: center; 
+            width: 100%; border: 1px solid #ddd; text-align: center;
             padding: 4px; font-size: 0.85rem; border-radius: 4px; background-color: #fafafa;
             cursor: pointer; caret-color: transparent;
             user-select: none;
         }
         .shift-input:focus { background-color: #fff; border-color: #000; outline: none; box-shadow: 0 0 5px rgba(0,0,0,0.1); }
-        
+
+        /* 🌴 有給承認済み（変更不可） */
+        .paid-leave-cell {
+            background-color: #e6f4ea !important;
+        }
+        .shift-input.paid-leave-locked {
+            background-color: #e6f4ea !important;
+            color: #137333 !important;
+            border-color: #a8dab5;
+            font-weight: 700;
+            cursor: not-allowed !important;
+        }
+        .shift-input.paid-leave-locked:focus {
+            box-shadow: none;
+            border-color: #a8dab5;
+        }
+
         /* 🕒 クイック入力パネル */
         .quick-input-panel {
             position: fixed; bottom: 0; left: 0; right: 0;
@@ -37,7 +53,7 @@
             display: none;
             transition: border-top 0.3s, background-color 0.3s;
         }
-        
+
         .panel-mode-in { border-top: 4px solid #0d6efd !important; background-color: #f0f5ff; }
         .panel-mode-out { border-top: 4px solid #dc3545 !important; background-color: #fff5f5; }
 
@@ -45,7 +61,7 @@
             font-weight: 600; font-size: 0.9rem; padding: 10px 15px; border-radius: 6px;
             position: relative;
         }
-        
+
         /* 🌟 マイボタン */
         .custom-btn {
             background-color: #fff3cd; color: #664d03; border: 1px solid #ffecb5;
@@ -71,111 +87,160 @@
     </nav>
 
     <div class="container-fluid px-4">
-        
-        <ul class="nav nav-tabs mb-4">
-            <li class="nav-item">
-                <a class="nav-link" th:href="@{/partner}">🏠 ホーム</a>
+
+        <!-- 画面上部ナビゲーション -->
+       <ul class="nav nav-tabs mb-3">
+    <li class="nav-item">
+        <a class="nav-link" th:href="@{/partner}">🏠 ホーム (打刻)</a>
+    </li>
+    <li class="nav-item">
+        <a class="nav-link" th:href="@{/partner/shift/confirmed}">✅ シフト確認</a>
+    </li>
+    <li class="nav-item">
+        <a class="nav-link active" th:href="@{/partner/shift/request}">📅 シフト・有給申請</a>
+    </li>
+</ul>
+
+        <!-- シフト申請と有給申請の切り替えタブ -->
+        <ul class="nav nav-pills mb-4" id="requestSubTab" role="tablist">
+            <li class="nav-item" role="presentation">
+                <button class="nav-link active fw-bold" id="shift-request-tab" data-bs-toggle="pill"
+                        data-bs-target="#shift-request-pane" type="button" role="tab">
+                    📅 希望シフト申請
+                </button>
             </li>
-            <li class="nav-item">
-                <a class="nav-link active" th:href="@{/partner/shift/request}">📅 シフト申請</a>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link fw-bold" id="paid-leave-tab" data-bs-toggle="pill"
+                        data-bs-target="#paid-leave-pane" type="button" role="tab">
+                    🌴 有給申請
+                </button>
             </li>
         </ul>
-
-        <div class="d-flex justify-content-between align-items-center mb-3">
-            <h3 class="fw-bold m-0">希望シフト申請</h3>
-            
-            <div class="d-flex gap-2">
-                <input type="month" id="shiftMonthSelect" class="form-control form-control-sm" style="width: 170px;" th:value="${currentMonth}" onchange="onMonthChange()">
-                
-                <div class="btn-group btn-group-sm">
-                    <button type="button" id="first-period-btn" class="btn btn-outline-dark active" onclick="switchPeriod(1)">前半 (1-15)</button>
-                    <button type="button" id="second-period-btn" class="btn btn-outline-dark" onclick="switchPeriod(2)">後半 (16-末)</button>
-                </div>
-            </div>
-        </div>
 
         <div th:if="${param.success}" class="alert alert-success py-2">👍 希望シフトを送信しました。</div>
         <div th:if="${success}" class="alert alert-success py-2" th:text="${success}"></div>
         <div th:if="${errorMsg}" class="alert alert-danger py-2" th:text="${errorMsg}"></div>
 
-        <form th:action="@{/partner/shift/submit}" method="post" id="shiftForm">
-            <input type="hidden" name="targetMonth" th:value="${currentMonth}">
-            <div id="allPeriodHiddenInputs"></div>
+        <div class="tab-content" id="requestSubTabContent">
 
-            <div class="table-responsive">
-                <table class="table table-bordered align-middle m-0" style="table-layout: fixed;">
-                    <thead>
-                        <tr id="tableHeaderDays" class="table-light">
-                            <th style="width: 100px; text-align: center;">区分</th>
-                        </tr>
-                        <tr id="tableHeaderSub" class="table-light">
-                            <th style="text-align: center;">曜日</th>
-                        </tr>
-                    </thead>
-                    <tbody id="shiftTableBody">
-                        <tr data-type="in" th:data-user-id="${user.userId}">
-                            <td class="fw-bold text-center bg-light text-primary">入 (Start)</td>
-                        </tr>
-                        <tr data-type="out" th:data-user-id="${user.userId}">
-                            <td class="fw-bold text-center bg-light text-danger">出 (End)</td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-            <small class="text-muted d-block mt-2">💡 入力欄を単押しで時間選択パネルが開き、<strong>ダブルクリック（2回タップ）でその場で個別消去</strong>できます。</small>
+            <!-- ================= 希望シフト申請タブ ================= -->
+            <div class="tab-pane fade show active" id="shift-request-pane" role="tabpanel">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h3 class="fw-bold m-0">希望シフト申請</h3>
 
-            <div class="mt-4 text-end">
-                <button type="submit" class="btn btn-dark px-4">希望シフトを送信する</button>
-            </div>
-        </form>
-
-        <!-- 🌴 有給申請・有給残日数セクション -->
-        <div class="card mt-5 border-0 shadow-sm">
-            <div class="card-body">
-                <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
-                    <h4 class="fw-bold m-0">🌴 有給申請</h4>
-                    <span class="badge bg-primary fs-6">
-                        有給残日数：<span th:text="${remainingPaidLeaveDays != null ? remainingPaidLeaveDays : 20}">20</span> 日
-                    </span>
+                    <div class="d-flex gap-2">
+                        <input type="month" id="shiftMonthSelect" class="form-control form-control-sm" style="width: 170px;" th:value="${currentMonth}" onchange="onMonthChange()">
+                    </div>
                 </div>
 
-                <form th:action="@{/partner/leave/apply}" method="post" class="row g-2 align-items-end mb-4">
-                    <div class="col-auto">
-                        <label for="leaveDate" class="form-label fw-bold mb-1">有給希望日</label>
-                        <input type="date" id="leaveDate" name="leaveDate" class="form-control" required>
+                <form th:action="@{/partner/shift/submit}" method="post" id="shiftForm">
+                    <input type="hidden" name="targetMonth" th:value="${currentMonth}">
+
+                    <!-- 前半（1〜15日） -->
+                    <h6 class="fw-bold mb-2">前半（1〜15日）</h6>
+                    <div class="table-responsive mb-4">
+                        <table class="table table-bordered align-middle m-0" style="table-layout: fixed;">
+                            <thead>
+                                <tr id="firstHeaderDays" class="table-light">
+                                    <th style="width: 100px; text-align: center;">区分</th>
+                                </tr>
+                                <tr id="firstHeaderSub" class="table-light">
+                                    <th style="text-align: center;">曜日</th>
+                                </tr>
+                            </thead>
+                            <tbody id="firstTableBody" class="shift-table-body">
+                                <tr data-type="in" th:data-user-id="${user.userId}">
+                                    <td class="fw-bold text-center bg-light text-primary">入 (Start)</td>
+                                </tr>
+                                <tr data-type="out" th:data-user-id="${user.userId}">
+                                    <td class="fw-bold text-center bg-light text-danger">出 (End)</td>
+                                </tr>
+                            </tbody>
+                        </table>
                     </div>
-                    <div class="col-auto">
-                        <button type="submit" class="btn btn-primary px-4">有給を申請する</button>
+
+                    <!-- 後半（16〜末日） -->
+                    <h6 class="fw-bold mb-2">後半（16〜末日）</h6>
+                    <div class="table-responsive">
+                        <table class="table table-bordered align-middle m-0" style="table-layout: fixed;">
+                            <thead>
+                                <tr id="secondHeaderDays" class="table-light">
+                                    <th style="width: 100px; text-align: center;">区分</th>
+                                </tr>
+                                <tr id="secondHeaderSub" class="table-light">
+                                    <th style="text-align: center;">曜日</th>
+                                </tr>
+                            </thead>
+                            <tbody id="secondTableBody" class="shift-table-body">
+                                <tr data-type="in" th:data-user-id="${user.userId}">
+                                    <td class="fw-bold text-center bg-light text-primary">入 (Start)</td>
+                                </tr>
+                                <tr data-type="out" th:data-user-id="${user.userId}">
+                                    <td class="fw-bold text-center bg-light text-danger">出 (End)</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <small class="text-muted d-block mt-2">💡 入力欄を単押しで時間選択パネルが開き、出勤（入）を選ぶと<strong>翌日の出勤（入）へ順次移動し、末日まで進んだあと退勤（出）へ移ります</strong>。<strong>「休み」を選ぶと退勤も自動で「休み」になり、翌日の出勤（入）へ移動</strong>します。退勤入力時は<strong>「休み」や「有給」のマスを自動でスキップ</strong>します。<strong>ダブルクリック（2回タップ）でその場で個別消去</strong>できます（承認済み<strong>「有給」</strong>は変更不可）。</small>
+
+                    <div class="mt-4 text-end">
+                        <button type="submit" class="btn btn-dark px-4">希望シフトを送信する</button>
                     </div>
                 </form>
+            </div>
 
-                <h6 class="fw-bold mb-2">有給申請履歴</h6>
-                <div class="table-responsive">
-                    <table class="table table-bordered table-sm align-middle m-0">
-                        <thead class="table-light">
-                            <tr>
-                                <th>対象日</th>
-                                <th>期間区分</th>
-                                <th>状態</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <tr th:if="${myPaidLeaves == null or #lists.isEmpty(myPaidLeaves)}">
-                                <td colspan="3" class="text-center text-muted py-3">有給申請の履歴はありません。</td>
-                            </tr>
-                            <tr th:each="lv : ${myPaidLeaves}">
-                                <td th:text="${lv.startTime != null ? #temporals.format(lv.startTime, 'yyyy-MM-dd') : lv.targetMonth}">2026-12-01</td>
-                                <td th:text="${lv.periodType}">前半</td>
-                                <td>
-                                    <span class="badge"
-                                          th:classappend="${lv.leaveType == '有給(承認)' ? 'bg-success' : (lv.leaveType == '有給(却下)' ? 'bg-danger' : 'bg-warning text-dark')}"
-                                          th:text="${lv.leaveType}">有給(申請)</span>
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
+            <!-- ================= 有給申請タブ ================= -->
+            <div class="tab-pane fade" id="paid-leave-pane" role="tabpanel">
+                <div class="card border-0 shadow-sm">
+                    <div class="card-body">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+                            <h3 class="fw-bold m-0">🌴 有給申請</h3>
+                            <span class="badge bg-primary fs-6">
+                                有給残日数：<span th:text="${remainingPaidLeaveDays != null ? remainingPaidLeaveDays : 20}">20</span> 日
+                            </span>
+                        </div>
+
+                        <form th:action="@{/partner/leave/apply}" method="post" class="row g-2 align-items-end mb-4">
+                            <div class="col-auto">
+                                <label for="leaveDate" class="form-label fw-bold mb-1">有給希望日</label>
+                                <input type="date" id="leaveDate" name="leaveDate" class="form-control" required>
+                            </div>
+                            <div class="col-auto">
+                                <button type="submit" class="btn btn-primary px-4">有給を申請する</button>
+                            </div>
+                        </form>
+
+                        <h6 class="fw-bold mb-2">有給申請履歴</h6>
+                        <div class="table-responsive">
+                            <table class="table table-bordered table-sm align-middle m-0">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>対象日</th>
+                                        <th>期間区分</th>
+                                        <th>状態</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr th:if="${myPaidLeaves == null or #lists.isEmpty(myPaidLeaves)}">
+                                        <td colspan="3" class="text-center text-muted py-3">有給申請の履歴はありません。</td>
+                                    </tr>
+                                    <tr th:each="lv : ${myPaidLeaves}">
+                                        <td th:text="${lv.startTime != null ? #temporals.format(lv.startTime, 'yyyy-MM-dd') : lv.targetMonth}">2026-12-01</td>
+                                        <td th:text="${lv.periodType}">前半</td>
+                                        <td>
+                                            <span class="badge"
+                                                  th:classappend="${lv.leaveType == '有給(承認)' ? 'bg-success' : (lv.leaveType == '有給(却下)' ? 'bg-danger' : 'bg-warning text-dark')}"
+                                                  th:text="${lv.leaveType}">有給(申請)</span>
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
                 </div>
             </div>
+
         </div>
     </div>
 
@@ -185,10 +250,10 @@
                 <span class="fw-bold" id="quickPanelTitle">🕒 時間クイック入力</span>
                 <button type="button" class="btn-close" onclick="closeQuickPanel()"></button>
             </div>
-            
+
             <div class="d-flex flex-wrap gap-2 align-items-center">
                 <button type="button" class="btn btn-danger quick-btn px-4" onclick="clearActiveValue()"><i class="bi bi-trash3-fill me-1"></i>消去</button>
-                
+
                 <button type="button" class="btn btn-outline-dark quick-btn" onclick="setQuickValue('08:00')">08:00</button>
                 <button type="button" class="btn btn-outline-dark quick-btn" onclick="setQuickValue('08:30')">08:30</button>
                 <button type="button" class="btn btn-outline-dark quick-btn" onclick="setQuickValue('09:00')">09:00</button>
@@ -202,7 +267,7 @@
                 <button type="button" class="btn btn-outline-dark quick-btn" onclick="setQuickValue('20:00')">20:00</button>
                 <button type="button" class="btn btn-outline-dark quick-btn" onclick="setQuickValue('22:00')">22:00</button>
                 <button type="button" class="btn btn-secondary quick-btn" onclick="setQuickValue('休み')">休み</button>
-                
+
                 <span id="myButtonsContainer" class="d-flex gap-2 flex-wrap"></span>
 
                 <div class="d-flex align-items-center gap-1 ms-3 border-start ps-3 border-secondary border-opacity-25">
@@ -213,117 +278,120 @@
         </div>
     </div>
 
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
     <script th:inline="javascript">
         const weekDaysJa = ['日', '月', '火', '水', '木', '金', '土'];
-        let currentPeriodSection = 1;
-        let temporaryShiftStorage = {};
         let activeInputEl = null;
 
         /*<![CDATA[*/
         const dbShifts = /*[[${dbShifts}]]*/ {};
+        const approvedPaidLeaveMap = /*[[${approvedPaidLeaveMap}]]*/ {};
         /*]]>*/
 
+        function isApprovedPaidLeaveDay(ymStr, dayNum) {
+            if (!approvedPaidLeaveMap || !ymStr) return false;
+            return approvedPaidLeaveMap[`${ymStr}_${Number(dayNum)}`] === '有給';
+        }
+
+        function isLockedInput(el) {
+            return !el || el.getAttribute('data-locked-leave') === 'true' || el.value === '有給';
+        }
+
         document.addEventListener('DOMContentLoaded', () => {
-            updateShiftCalendarHeaders();
+            renderShiftPeriodSection(1, 'firstHeaderDays', 'firstHeaderSub', 'firstTableBody');
+            renderShiftPeriodSection(2, 'secondHeaderDays', 'secondHeaderSub', 'secondTableBody');
             loadMyCustomButtons();
+
+            const leaveTabBtn = document.getElementById('paid-leave-tab');
+            if (leaveTabBtn) {
+                leaveTabBtn.addEventListener('shown.bs.tab', () => {
+                    closeQuickPanel();
+                });
+            }
 
             const form = document.getElementById('shiftForm');
             form.addEventListener('submit', (e) => {
-                saveCurrentInputsToStorage();
-
                 const monthVal = document.getElementById('shiftMonthSelect').value;
                 const [year, month] = monthVal.split('-').map(Number);
                 const lastDayOfMonth = new Date(year, month, 0).getDate();
                 const userId = form.querySelector('tr[data-type="in"]').getAttribute('data-user-id');
 
+                const now = new Date();
+                const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+                const missingDays = [];
+
                 for (let d = 1; d <= lastDayOfMonth; d++) {
+                    if (isApprovedPaidLeaveDay(monthVal, d)) {
+                        continue;
+                    }
+
                     const inKey = `shift_in_${userId}_${monthVal}_${d}`;
                     const outKey = `shift_out_${userId}_${monthVal}_${d}`;
+                    const inEl = document.querySelector(`input[name="${inKey}"]`);
+                    const outEl = document.querySelector(`input[name="${outKey}"]`);
 
-                    const timeIn = temporaryShiftStorage[inKey] !== undefined
-                        ? temporaryShiftStorage[inKey]
-                        : (dbShifts && dbShifts[inKey] !== undefined ? dbShifts[inKey] : '');
-                    const timeOut = temporaryShiftStorage[outKey] !== undefined
-                        ? temporaryShiftStorage[outKey]
-                        : (dbShifts && dbShifts[outKey] !== undefined ? dbShifts[outKey] : '');
+                    let timeIn = inEl ? inEl.value : '';
+                    let timeOut = outEl ? outEl.value : '';
 
-                    if (timeIn && timeOut && timeIn !== '休み' && timeOut !== '休み') {
+                    if (timeIn === '休み' || timeOut === '休み') {
+                        if (inEl && !isLockedInput(inEl)) inEl.value = '休み';
+                        if (outEl && !isLockedInput(outEl)) outEl.value = '休み';
+                        continue;
+                    }
+
+                    if (timeIn && timeOut) {
                         if (timeIn >= timeOut) {
                             e.preventDefault();
                             alert(`🚨 【入力エラー】\n${d}日の退勤時間（${timeOut}）が出勤時間（${timeIn}）より前の時間、または同じ時間になっています。修正してください。`);
-                            
-                            if (d > 15 && currentPeriodSection === 1) switchPeriod(2);
-                            if (d <= 15 && currentPeriodSection === 2) switchPeriod(1);
-                            
-                            setTimeout(() => {
-                                const errorInput = document.querySelector(`input[name="${inKey}"]`);
-                                if (errorInput) errorInput.focus();
-                            }, 50);
+                            if (inEl) inEl.focus();
                             return false;
                         }
                     }
-                    
-                    if ((timeIn && !timeOut && timeIn !== '休み') || (!timeIn && timeOut && timeOut !== '休み')) {
+
+                    if ((timeIn && !timeOut) || (!timeIn && timeOut)) {
                         e.preventDefault();
                         alert(`🚨 【入力エラー】\n${d}日の「入」と「出」のどちらか片方しか入力されていません。両方入力するか、完全に空欄にしてください。`);
-                        
-                        if (d > 15 && currentPeriodSection === 1) switchPeriod(2);
-                        if (d <= 15 && currentPeriodSection === 2) switchPeriod(1);
+                        const targetEl = !timeIn ? inEl : outEl;
+                        if (targetEl) targetEl.focus();
                         return false;
+                    }
+
+                    const targetDate = new Date(year, month - 1, d);
+                    if (!timeIn && !timeOut && targetDate >= todayStart) {
+                        missingDays.push(`${d}日`);
                     }
                 }
 
-                // 送信前に全日数分の値を hidden input として反映（表示中の半月以外のデータも確実に送信）
-                const hiddenContainer = document.getElementById('allPeriodHiddenInputs');
-                hiddenContainer.innerHTML = '';
-                const visibleNames = new Set(
-                    Array.from(document.querySelectorAll('#shiftTableBody .shift-input')).map(el => el.name)
-                );
-
-                for (let d = 1; d <= lastDayOfMonth; d++) {
-                    ['in', 'out'].forEach(type => {
-                        const key = `shift_${type}_${userId}_${monthVal}_${d}`;
-                        if (visibleNames.has(key)) return;
-                        const val = temporaryShiftStorage[key] !== undefined
-                            ? temporaryShiftStorage[key]
-                            : (dbShifts && dbShifts[key] !== undefined ? dbShifts[key] : '');
-                        const hidden = document.createElement('input');
-                        hidden.type = 'hidden';
-                        hidden.name = key;
-                        hidden.value = val;
-                        hiddenContainer.appendChild(hidden);
-                    });
+                if (missingDays.length > 0) {
+                    const previewList = missingDays.slice(0, 8).join('、') + (missingDays.length > 8 ? ' ほか' : '');
+                    const confirmed = confirm(
+                        `⚠️ 【未入力の確認】\n当日以降で未入力の日が ${missingDays.length} 日あります（${previewList}）。\nこのまま希望シフトを提出しますか？`
+                    );
+                    if (!confirmed) {
+                        e.preventDefault();
+                        return false;
+                    }
                 }
             });
         });
 
-        function saveCurrentInputsToStorage() {
-            document.querySelectorAll('#shiftTableBody .shift-input').forEach(input => {
-                if (input.name) temporaryShiftStorage[input.name] = input.value;
-            });
+        function getShiftFieldValue(fieldName) {
+            const el = document.querySelector(`input[name="${fieldName}"]`);
+            return el ? el.value : '';
         }
 
-        function switchPeriod(section) {
-            saveCurrentInputsToStorage();
-            currentPeriodSection = section;
-            document.getElementById('first-period-btn').classList.toggle('active', section === 1);
-            document.getElementById('second-period-btn').classList.toggle('active', section === 2);
-            closeQuickPanel();
-            updateShiftCalendarHeaders();
-        }
-
-        function updateShiftCalendarHeaders() {
+        function renderShiftPeriodSection(section, headerDaysId, headerSubId, tbodyId) {
             const monthVal = document.getElementById('shiftMonthSelect').value;
             if (!monthVal) return;
 
             const [year, month] = monthVal.split('-').map(Number);
             const lastDayOfMonth = new Date(year, month, 0).getDate();
 
-            let startDay = currentPeriodSection === 1 ? 1 : 16;
-            let endDay = currentPeriodSection === 1 ? 15 : lastDayOfMonth;
+            const startDay = section === 1 ? 1 : 16;
+            const endDay = section === 1 ? 15 : lastDayOfMonth;
 
-            const headerDaysTr = document.getElementById('tableHeaderDays');
-            const headerSubTr = document.getElementById('tableHeaderSub');
+            const headerDaysTr = document.getElementById(headerDaysId);
+            const headerSubTr = document.getElementById(headerSubId);
 
             while (headerDaysTr.children.length > 1) { headerDaysTr.removeChild(headerDaysTr.lastChild); }
             headerSubTr.innerHTML = '<th style="text-align: center;">曜日</th>';
@@ -335,7 +403,7 @@
                 const dayOfWeekNum = dateObj.getDay();
                 const dayOfWeekStr = weekDaysJa[dayOfWeekNum];
 
-                let bgClass = dayOfWeekNum === 6 ? 'sat-bg' : (dayOfWeekNum === 0 ? 'sun-bg' : '');
+                const bgClass = dayOfWeekNum === 6 ? 'sat-bg' : (dayOfWeekNum === 0 ? 'sun-bg' : '');
                 dayMetaList.push({ dayNum: d, bgClass: bgClass });
 
                 const thDay = document.createElement('th');
@@ -349,7 +417,7 @@
                 headerSubTr.appendChild(thSub);
             }
 
-            const rows = document.querySelectorAll('#shiftTableBody tr');
+            const rows = document.querySelectorAll(`#${tbodyId} tr`);
             rows.forEach(row => {
                 const type = row.getAttribute('data-type');
                 const userId = row.getAttribute('data-user-id');
@@ -371,36 +439,43 @@
                     const inputName = `shift_${type}_${userId}_${monthVal}_${Number(meta.dayNum)}`;
                     input.name = inputName;
 
-                    if (temporaryShiftStorage[inputName] !== undefined) {
-                        input.value = temporaryShiftStorage[inputName];
-                    } else if (dbShifts && dbShifts[inputName] !== undefined) {
-                        input.value = dbShifts[inputName];
-                    } else {
-                        input.value = '';
-                    }
-
-                    input.addEventListener('focus', (e) => {
-                        activeInputEl = e.target;
-                        openQuickPanel(meta.dayNum, type);
-                    });
-
-                    input.addEventListener('dblclick', (e) => {
-                        e.preventDefault();
-                        input.value = '';
-                        temporaryShiftStorage[inputName] = '';
-                    });
-
-                    let lastTap = 0;
-                    input.addEventListener('touchend', (e) => {
-                        const currentTime = new Date().getTime();
-                        const tapLength = currentTime - lastTap;
-                        if (tapLength < 300 && tapLength > 0) {
+                    if (isApprovedPaidLeaveDay(monthVal, meta.dayNum)) {
+                        input.value = '有給';
+                        input.setAttribute('data-locked-leave', 'true');
+                        input.classList.add('paid-leave-locked');
+                        td.classList.add('paid-leave-cell');
+                        input.addEventListener('focus', (e) => {
                             e.preventDefault();
-                            input.value = '';
-                            temporaryShiftStorage[inputName] = '';
-                        }
-                        lastTap = currentTime;
-                    });
+                            closeQuickPanel();
+                        });
+                    } else {
+                        input.value = (dbShifts && dbShifts[inputName] !== undefined) ? dbShifts[inputName] : '';
+
+                        input.addEventListener('focus', (e) => {
+                            activeInputEl = e.target;
+                            openQuickPanel(meta.dayNum, type);
+                        });
+
+                        input.addEventListener('dblclick', (e) => {
+                            e.preventDefault();
+                            if (!isLockedInput(input)) {
+                                input.value = '';
+                            }
+                        });
+
+                        let lastTap = 0;
+                        input.addEventListener('touchend', (e) => {
+                            const currentTime = new Date().getTime();
+                            const tapLength = currentTime - lastTap;
+                            if (tapLength < 300 && tapLength > 0) {
+                                e.preventDefault();
+                                if (!isLockedInput(input)) {
+                                    input.value = '';
+                                }
+                            }
+                            lastTap = currentTime;
+                        });
+                    }
 
                     wrapper.appendChild(input);
                     td.appendChild(wrapper);
@@ -412,7 +487,7 @@
         function openQuickPanel(dayNum, type) {
             const panel = document.getElementById('quickInputPanel');
             const title = document.getElementById('quickPanelTitle');
-            
+
             panel.classList.remove('panel-mode-in', 'panel-mode-out');
 
             if (type === 'in') {
@@ -424,7 +499,7 @@
                 title.className = "fw-bold text-danger";
                 title.textContent = `🔴 ${dayNum}日 の【退勤（出）】希望時間をタップ`;
             }
-            
+
             panel.style.display = 'block';
         }
 
@@ -433,26 +508,109 @@
             if (activeInputEl) activeInputEl.blur();
         }
 
-        function setQuickValue(value) {
-            if (activeInputEl) {
-                activeInputEl.value = value;
-                temporaryShiftStorage[activeInputEl.name] = value;
-
-                const currentInputs = Array.from(document.querySelectorAll('#shiftTableBody .shift-input'));
-                const currentIndex = currentInputs.indexOf(activeInputEl);
-                
-                if (currentIndex >= 0 && currentIndex < currentInputs.length - 1) {
-                    currentInputs[currentIndex + 1].focus();
-                } else {
-                    closeQuickPanel();
+        function focusTargetDayInput(userId, ymStr, dayNum, targetType, lastDayOfMonth) {
+            if (dayNum >= 1 && dayNum <= lastDayOfMonth) {
+                const targetName = `shift_${targetType}_${userId}_${ymStr}_${dayNum}`;
+                const targetInput = document.querySelector(`input[name="${targetName}"]`);
+                if (targetInput && !isLockedInput(targetInput)) {
+                    targetInput.focus();
+                    return true;
                 }
             }
+            return false;
+        }
+
+        function focusNextNonOffOut(userId, ymStr, startDay, lastDayOfMonth) {
+            for (let d = startDay; d <= lastDayOfMonth; d++) {
+                const candidateOutName = `shift_out_${userId}_${ymStr}_${d}`;
+                const candidateOutEl = document.querySelector(`input[name="${candidateOutName}"]`);
+                if (candidateOutEl && !isLockedInput(candidateOutEl) && candidateOutEl.value !== '休み') {
+                    candidateOutEl.focus();
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        function setQuickValue(value) {
+            if (!activeInputEl || isLockedInput(activeInputEl)) return;
+
+            const prevValue = activeInputEl.value;
+            activeInputEl.value = value;
+
+            const match = activeInputEl.name.match(/^shift_(in|out)_(.+?)_(\d{4}-\d{2})_(\d+)$/);
+
+            // 「休み」を選んだ場合：その日の出勤・退勤の両方を「休み」にし、翌日の出勤（入）へ移動
+            if (value === '休み' && match) {
+                const userId = match[2];
+                const ymStr = match[3];
+                const currentDay = Number(match[4]);
+                const [year, month] = ymStr.split('-').map(Number);
+                const lastDayOfMonth = new Date(year, month, 0).getDate();
+
+                const inName = `shift_in_${userId}_${ymStr}_${currentDay}`;
+                const outName = `shift_out_${userId}_${ymStr}_${currentDay}`;
+
+                const inEl = document.querySelector(`input[name="${inName}"]`);
+                const outEl = document.querySelector(`input[name="${outName}"]`);
+                if (inEl && !isLockedInput(inEl)) inEl.value = '休み';
+                if (outEl && !isLockedInput(outEl)) outEl.value = '休み';
+
+                for (let nextDay = currentDay + 1; nextDay <= lastDayOfMonth; nextDay++) {
+                    if (focusTargetDayInput(userId, ymStr, nextDay, 'in', lastDayOfMonth)) {
+                        return;
+                    }
+                }
+                if (!focusNextNonOffOut(userId, ymStr, 1, lastDayOfMonth)) {
+                    closeQuickPanel();
+                }
+                return;
+            }
+
+            // 出勤（「入」）行で入力した場合：翌日の出勤（「入」）へ進み、末日まで進んだら1日以降の「休み」ではない退勤（「出」）へ移動
+            if (match && match[1] === 'in') {
+                const userId = match[2];
+                const ymStr = match[3];
+                const startNextDay = Number(match[4]) + 1;
+                const [year, month] = ymStr.split('-').map(Number);
+                const lastDayOfMonth = new Date(year, month, 0).getDate();
+
+                for (let nextDay = startNextDay; nextDay <= lastDayOfMonth; nextDay++) {
+                    if (focusTargetDayInput(userId, ymStr, nextDay, 'in', lastDayOfMonth)) {
+                        return;
+                    }
+                }
+                if (focusNextNonOffOut(userId, ymStr, 1, lastDayOfMonth)) {
+                    return;
+                }
+                closeQuickPanel();
+                return;
+            }
+
+            // 退勤（「出」）行で入力した場合：次の退勤マスのうち「休み」ではないマスへスキップして移動
+            if (match && match[1] === 'out') {
+                const userId = match[2];
+                const ymStr = match[3];
+                const candidateDay = Number(match[4]) + 1;
+                const [year, month] = ymStr.split('-').map(Number);
+                const lastDayOfMonth = new Date(year, month, 0).getDate();
+
+                if (focusNextNonOffOut(userId, ymStr, candidateDay, lastDayOfMonth)) {
+                    return;
+                }
+
+                if (prevValue === '休み') {
+                    closeQuickPanel();
+                    return;
+                }
+            }
+
+            closeQuickPanel();
         }
 
         function clearActiveValue() {
-            if (activeInputEl) {
+            if (activeInputEl && !isLockedInput(activeInputEl)) {
                 activeInputEl.value = '';
-                temporaryShiftStorage[activeInputEl.name] = '';
             }
         }
 

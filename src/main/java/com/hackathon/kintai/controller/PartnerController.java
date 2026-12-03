@@ -17,19 +17,26 @@ import java.time.LocalTime;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Controller
 @RequestMapping("/partner")
 public class PartnerController {
 
+    private static final int DEFAULT_PAID_LEAVE_DAYS = 20;
+
     @Autowired private AttendanceRepository attendanceRepo;
     @Autowired private UserRepository userRepo;
     @Autowired private ShiftRepository shiftRepo;
+    @Autowired private ConfirmedShiftRepository confirmedShiftRepo;
 
     // セッションチェック共通ロジック（新しいUserのuserId / isActiveで判定）
     private boolean isInvalidSession(HttpSession session) {
@@ -81,6 +88,171 @@ public class PartnerController {
         }
     }
 
+    private boolean isPaidLeave(Shift s) {
+        if (s == null || s.getLeaveType() == null) return false;
+        return s.getLeaveType().trim().startsWith("有給");
+    }
+
+    private boolean isApprovedPaidLeave(Shift s) {
+        if (s == null || s.getLeaveType() == null) return false;
+        return "有給(承認)".equals(s.getLeaveType().trim());
+    }
+
+    private Set<String> getApprovedPaidLeaveDateKeys(String userId) {
+        Set<String> keys = new HashSet<>();
+        for (Shift s : shiftRepo.findAll()) {
+            if (userId != null && userId.equals(s.getUserId())
+                    && isApprovedPaidLeave(s)
+                    && s.getStartTime() != null) {
+                LocalDate d = s.getStartTime().toLocalDate();
+                String ym = (s.getTargetMonth() != null && !s.getTargetMonth().trim().isEmpty())
+                        ? s.getTargetMonth().trim()
+                        : d.format(DateTimeFormatter.ofPattern("yyyy-MM"));
+                keys.add(ym + "_" + d.getDayOfMonth());
+            }
+        }
+        return keys;
+    }
+
+    private int calcRemainingPaidLeave(String userId) {
+        long approvedCount = shiftRepo.findAll().stream()
+                .filter(s -> userId.equals(s.getUserId()) && isApprovedPaidLeave(s))
+                .count();
+        return Math.max(0, DEFAULT_PAID_LEAVE_DAYS - (int) approvedCount);
+    }
+
+    private List buildDepartmentMemberStatuses(User currentUser, String currentUserStatus) {
+        LocalDate today = LocalDate.now();
+        String currentMonth = today.format(DateTimeFormatter.ofPattern("yyyy-MM"));
+        DateTimeFormatter hmFormatter = DateTimeFormatter.ofPattern("HH:mm");
+
+        String rawDept = currentUser.getDepartment();
+        String normalizedDept = (rawDept != null && !rawDept.trim().isEmpty()) ? rawDept.trim() : "未設定";
+        boolean isUnsetDept = "未設定".equals(normalizedDept);
+
+        List<User> allUsers = userRepo.findAll();
+        List<User> deptUsers = allUsers.stream()
+                .filter(u -> !Boolean.FALSE.equals(u.getIsActive()))
+                .filter(u -> {
+                    if (isUnsetDept) {
+                        return currentUser.getUserId().equals(u.getUserId());
+                    }
+                    String d = (u.getDepartment() != null && !u.getDepartment().trim().isEmpty())
+                            ? u.getDepartment().trim()
+                            : "未設定";
+                    return normalizedDept.equals(d);
+                })
+                .sorted(Comparator
+                        .comparing((User u) -> !currentUser.getUserId().equals(u.getUserId()))
+                        .thenComparing(User::getUserId, Comparator.nullsLast(Comparator.naturalOrder())))
+                .collect(Collectors.toList());
+
+        var result = new ArrayList();
+        for (User member : deptUsers) {
+            List<ConfirmedShift> memberConfirmedShifts = confirmedShiftRepo
+                    .findByUserIdAndTargetMonth(member.getUserId(), currentMonth);
+
+            ConfirmedShift todayShift = memberConfirmedShifts.stream()
+                    .filter(cs -> cs.getStartTime() != null && today.equals(cs.getStartTime().toLocalDate()))
+                    .filter(cs -> {
+                        String lt = cs.getLeaveType() != null ? cs.getLeaveType().trim() : "";
+                        return !"休み".equals(lt) && !lt.startsWith("有給");
+                    })
+                    .findFirst()
+                    .orElse(null);
+
+            // 確定シフト上で本日出勤予定がないメンバーはスキップ
+            if (todayShift == null) {
+                continue;
+            }
+
+            boolean isSelf = currentUser.getUserId().equals(member.getUserId());
+            List<Attendance> memberHistories = attendanceRepo.findAllByUserIdOrderByStartTimeDesc(member.getUserId());
+
+            Attendance todayLatest = memberHistories.stream()
+                    .filter(a -> a.getStartTime() != null && today.equals(a.getStartTime().toLocalDate()))
+                    .findFirst()
+                    .orElse(null);
+
+            String statusCode;
+            String statusLabel;
+            if (isSelf && "REST".equals(currentUserStatus)) {
+                statusCode = "REST";
+                statusLabel = "休憩中";
+            } else if (todayLatest != null && todayLatest.getEndTime() == null) {
+                statusCode = "WORK";
+                statusLabel = "出勤中";
+            } else if (todayLatest != null && todayLatest.getEndTime() != null) {
+                statusCode = "DONE";
+                statusLabel = "退勤済";
+            } else {
+                statusCode = "OFF";
+                statusLabel = "未出勤";
+            }
+
+            String startStr = todayShift.getStartTime().format(hmFormatter);
+            String endStr = (todayShift.getEndTime() != null)
+                    ? todayShift.getEndTime().format(hmFormatter)
+                    : "";
+            String shiftTime = endStr.isEmpty() ? startStr : (startStr + " - " + endStr);
+
+            String todayWorkPlace = "-";
+            if (todayLatest != null && todayLatest.getWorkPlace() != null && !todayLatest.getWorkPlace().trim().isEmpty()) {
+                todayWorkPlace = todayLatest.getWorkPlace().trim();
+            }
+
+            var row = new HashMap();
+            row.put("userId", member.getUserId());
+            row.put("name", member.getName());
+            row.put("isSelf", isSelf);
+            row.put("shiftTime", shiftTime);
+            row.put("statusCode", statusCode);
+            row.put("statusLabel", statusLabel);
+            row.put("todayWorkPlace", todayWorkPlace);
+            row.put("telephoneNum", (member.getTelephoneNum() != null && !member.getTelephoneNum().trim().isEmpty())
+                    ? member.getTelephoneNum().trim() : "-");
+            row.put("mailAddress", (member.getMailAddress() != null && !member.getMailAddress().trim().isEmpty())
+                    ? member.getMailAddress().trim() : "-");
+            result.add(row);
+        }
+
+        return result;
+    }
+
+    private List buildAllMembersDirectory(User currentUser) {
+        List<User> allActiveUsers = userRepo.findAll().stream()
+                .filter(u -> !Boolean.FALSE.equals(u.getIsActive()))
+                .sorted(Comparator
+                        .comparing((User u) -> !currentUser.getUserId().equals(u.getUserId()))
+                        .thenComparing(User::getUserId, Comparator.nullsLast(Comparator.naturalOrder())))
+                .collect(Collectors.toList());
+
+        var directory = new ArrayList();
+        for (User member : allActiveUsers) {
+            boolean isSelf = currentUser.getUserId().equals(member.getUserId());
+            String dept = (member.getDepartment() != null && !member.getDepartment().trim().isEmpty())
+                    ? member.getDepartment().trim()
+                    : "未設定";
+            String baseWorkPlace = (member.getWorkPlace() != null && !member.getWorkPlace().trim().isEmpty())
+                    ? member.getWorkPlace().trim()
+                    : "-";
+
+            var row = new HashMap();
+            row.put("userId", member.getUserId());
+            row.put("name", member.getName());
+            row.put("isSelf", isSelf);
+            row.put("department", dept);
+            row.put("baseWorkPlace", baseWorkPlace);
+            row.put("telephoneNum", (member.getTelephoneNum() != null && !member.getTelephoneNum().trim().isEmpty())
+                    ? member.getTelephoneNum().trim() : "-");
+            row.put("mailAddress", (member.getMailAddress() != null && !member.getMailAddress().trim().isEmpty())
+                    ? member.getMailAddress().trim() : "-");
+            directory.add(row);
+        }
+
+        return directory;
+    }
+
     @GetMapping
     public String dashboard(HttpSession session,
                             HttpServletResponse response,
@@ -112,77 +284,94 @@ public class PartnerController {
 
         List<Attendance> allHistories = attendanceRepo.findAllByUserIdOrderByStartTimeDesc(user.getUserId());
 
-// ========================================
-// 打刻忘れ防止アラート
-// ========================================
+        // ========================================
+        // 打刻忘れ防止アラート（t_shift を参照）
+        // ========================================
+        LocalDate todayForAlert = LocalDate.now();
+        LocalDateTime nowForAlert = LocalDateTime.now();
 
-LocalDate todayForAlert = LocalDate.now();
-LocalDateTime nowForAlert = LocalDateTime.now();
+        boolean clockAlert = false;
+        String clockAlertMessage = "";
 
-boolean clockAlert = false;
-String clockAlertMessage = "";
+        String currentMonth = todayForAlert.format(
+                DateTimeFormatter.ofPattern("yyyy-MM")
+        );
 
-// 今日のシフトを取得
-String currentMonth = todayForAlert.format(
-        DateTimeFormatter.ofPattern("yyyy-MM")
-);
+        LocalDateTime shiftStart = null;
+        LocalDateTime shiftEnd = null;
 
-List<Shift> todayShifts =
-        shiftRepo.findByUserIdAndTargetMonth(user.getUserId(), currentMonth);
+        List<Shift> todayShifts =
+                shiftRepo.findByUserIdAndTargetMonth(user.getUserId(), currentMonth);
 
-LocalDateTime shiftStart = null;
-LocalDateTime shiftEnd = null;
+        for (Shift shift : todayShifts) {
+            if ("休み".equals(shift.getLeaveType())) continue;
+            if (shift.getStartTime() != null
+                    && shift.getStartTime().toLocalDate().equals(todayForAlert)) {
+                if (shiftStart == null
+                        || shift.getStartTime().isBefore(shiftStart)) {
+                    shiftStart = shift.getStartTime();
+                }
+            }
 
-// 今日のシフト開始・終了時刻を取得
-for (Shift shift : todayShifts) {
-
-    if (shift.getStartTime() != null
-            && shift.getStartTime().toLocalDate().equals(todayForAlert)) {
-
-        if (shiftStart == null
-                || shift.getStartTime().isBefore(shiftStart)) {
-            shiftStart = shift.getStartTime();
+            if (shift.getEndTime() != null
+                    && shift.getEndTime().toLocalDate().equals(todayForAlert)) {
+                if (shiftEnd == null
+                        || shift.getEndTime().isAfter(shiftEnd)) {
+                    shiftEnd = shift.getEndTime();
+                }
+            }
         }
-    }
 
-    if (shift.getEndTime() != null
-            && shift.getEndTime().toLocalDate().equals(todayForAlert)) {
+        boolean clockedInToday = allHistories.stream()
+                .anyMatch(h -> h.getStartTime() != null
+                        && h.getStartTime().toLocalDate().equals(todayForAlert));
 
-        if (shiftEnd == null
-                || shift.getEndTime().isAfter(shiftEnd)) {
-            shiftEnd = shift.getEndTime();
+        if (shiftStart != null
+                && nowForAlert.isAfter(shiftStart.plusMinutes(15))
+                && !clockedInToday) {
+            clockAlert = true;
+            clockAlertMessage = "シフト開始時刻を過ぎています。出勤打刻を忘れていませんか？";
+        } else if (shiftEnd != null
+                && nowForAlert.isAfter(shiftEnd.plusMinutes(15))
+                && active != null) {
+            clockAlert = true;
+            clockAlertMessage = "シフト終了時刻を過ぎています。退勤打刻を忘れていませんか？";
         }
-    }
-}
 
-// 今日の出勤記録があるか確認
-boolean clockedInToday = allHistories.stream()
-        .anyMatch(h -> h.getStartTime() != null
-                && h.getStartTime().toLocalDate().equals(todayForAlert));
+        model.addAttribute("clockAlert", clockAlert);
+        model.addAttribute("clockAlertMessage", clockAlertMessage);
 
-// 出勤忘れチェック
-if (shiftStart != null
-        && nowForAlert.isAfter(shiftStart.plusMinutes(15))
-        && !clockedInToday) {
+        // 本日の有給登録チェック（打刻時の注意表示用）
+        boolean todayPaidLeave = false;
+        String todayPaidLeaveLabel = "";
 
-    clockAlert = true;
-    clockAlertMessage = "シフト開始時刻を過ぎています。出勤打刻を忘れていませんか？";
+        for (Shift shift : todayShifts) {
+            if (shift.getStartTime() != null
+                    && shift.getStartTime().toLocalDate().equals(todayForAlert)
+                    && isPaidLeave(shift)) {
+                todayPaidLeave = true;
+                todayPaidLeaveLabel = shift.getLeaveType().trim();
+                break;
+            }
+        }
 
-}
+        if (!todayPaidLeave) {
+            List<ConfirmedShift> todayConfirmedShifts =
+                    confirmedShiftRepo.findByUserIdAndTargetMonth(user.getUserId(), currentMonth);
+            for (ConfirmedShift cs : todayConfirmedShifts) {
+                if (cs.getStartTime() != null
+                        && cs.getStartTime().toLocalDate().equals(todayForAlert)
+                        && cs.getLeaveType() != null
+                        && cs.getLeaveType().trim().startsWith("有給")) {
+                    todayPaidLeave = true;
+                    todayPaidLeaveLabel = cs.getLeaveType().trim();
+                    break;
+                }
+            }
+        }
 
-// 退勤忘れチェック
-else if (shiftEnd != null
-        && nowForAlert.isAfter(shiftEnd.plusMinutes(15))
-        && active != null) {
-
-    clockAlert = true;
-    clockAlertMessage = "シフト終了時刻を過ぎています。退勤打刻を忘れていませんか？";
-
-}
-
-// HTMLに渡す
-model.addAttribute("clockAlert", clockAlert);
-model.addAttribute("clockAlertMessage", clockAlertMessage);
+        model.addAttribute("todayPaidLeave", Boolean.valueOf(todayPaidLeave));
+        model.addAttribute("todayPaidLeaveLabel", todayPaidLeaveLabel);
 
         List<Attendance> filteredHistories;
         String titleLabel = "全期間の";
@@ -194,8 +383,8 @@ model.addAttribute("clockAlertMessage", clockAlertMessage);
 
                 filteredHistories = allHistories.stream()
                         .filter(h -> h.getStartTime() != null &&
-                                     !h.getStartTime().isBefore(startOfPeriod) &&
-                                     !h.getStartTime().isAfter(endOfPeriod))
+                                !h.getStartTime().isBefore(startOfPeriod) &&
+                                !h.getStartTime().isAfter(endOfPeriod))
                         .collect(Collectors.toList());
 
                 DateTimeFormatter dtf = DateTimeFormatter.ofPattern("yyyy/MM/dd");
@@ -243,36 +432,59 @@ model.addAttribute("clockAlertMessage", clockAlertMessage);
             }
         }
 
+        String myDepartment = (user.getDepartment() != null && !user.getDepartment().trim().isEmpty())
+                ? user.getDepartment().trim()
+                : "未設定";
+        var departmentMembers = buildDepartmentMemberStatuses(user, currentStatus);
+        var allMembersDirectory = buildAllMembersDirectory(user);
+
         model.addAttribute("user", user);
+        model.addAttribute("myDepartment", myDepartment);
+        model.addAttribute("departmentMembers", departmentMembers);
+        model.addAttribute("allMembersDirectory", allMembersDirectory);
         model.addAttribute("myHistories", filteredHistories);
         model.addAttribute("status", currentStatus);
         model.addAttribute("startDate", startDate);
         model.addAttribute("endDate", endDate);
         model.addAttribute("titleLabel", titleLabel);
+        model.addAttribute("remainingPaidLeaveDays", calcRemainingPaidLeave(user.getUserId()));
 
-        // 来月分のシフト提出状況チェック（新スキーマ targetMonth / startTime / leaveType に準拠）
+        // 来月分のシフト提出状況チェック（t_shift 準拠・期限は毎月15日）
         LocalDate today = LocalDate.now();
-        if (today.getDayOfMonth() >= 25) {
-            LocalDate nextMonthDate = today.plusMonths(1);
-            String nextMonthStr = nextMonthDate.format(DateTimeFormatter.ofPattern("yyyy-MM"));
-            int totalDaysInNextMonth = YearMonth.from(nextMonthDate).lengthOfMonth();
+        LocalDate deadline = LocalDate.of(today.getYear(), today.getMonth(), 15);
+        long daysUntilDeadline = ChronoUnit.DAYS.between(today, deadline);
 
-            long submittedCount = shiftRepo.findAll().stream()
-                    .filter(s -> user.getUserId().equals(s.getUserId())
-                            && s.getTargetMonth() != null
-                            && nextMonthStr.equals(s.getTargetMonth().trim())
-                            && (s.getStartTime() != null || (s.getLeaveType() != null && !s.getLeaveType().trim().isEmpty())))
-                    .count();
+        LocalDate nextMonthDate = today.plusMonths(1);
+        String nextMonthStr = nextMonthDate.format(DateTimeFormatter.ofPattern("yyyy-MM"));
+        int totalDaysInNextMonth = YearMonth.from(nextMonthDate).lengthOfMonth();
 
-            if (submittedCount < totalDaysInNextMonth) {
-                model.addAttribute("showShiftAlert", Boolean.TRUE);
-                model.addAttribute("alertMonth", nextMonthStr);
-            } else {
-                model.addAttribute("showShiftAlert", Boolean.FALSE);
+        long submittedCount = shiftRepo.findAll().stream()
+                .filter(s -> user.getUserId().equals(s.getUserId())
+                        && s.getTargetMonth() != null
+                        && nextMonthStr.equals(s.getTargetMonth().trim())
+                        && (s.getStartTime() != null || (s.getLeaveType() != null && !s.getLeaveType().trim().isEmpty())))
+                .count();
+
+        boolean isUnsubmitted = submittedCount < totalDaysInNextMonth;
+        boolean showDeadlineWarning = false;
+        boolean showDeadlineOverdue = false;
+        String shiftAlertTitle = "";
+
+        if (isUnsubmitted) {
+            if (today.isAfter(deadline)) {
+                showDeadlineOverdue = true;
+                shiftAlertTitle = "期限が過ぎています";
+            } else if (daysUntilDeadline <= 7) {
+                showDeadlineWarning = true;
+                shiftAlertTitle = "シフト提出の締め切り１週間前";
             }
-        } else {
-            model.addAttribute("showShiftAlert", Boolean.FALSE);
         }
+
+        model.addAttribute("showShiftAlert", Boolean.valueOf(showDeadlineWarning || showDeadlineOverdue));
+        model.addAttribute("showDeadlineWarning", Boolean.valueOf(showDeadlineWarning));
+        model.addAttribute("showDeadlineOverdue", Boolean.valueOf(showDeadlineOverdue));
+        model.addAttribute("shiftAlertTitle", shiftAlertTitle);
+        model.addAttribute("alertMonth", nextMonthStr);
 
         return "partner_dash";
     }
@@ -472,6 +684,66 @@ model.addAttribute("clockAlertMessage", clockAlertMessage);
         return "redirect:/partner";
     }
 
+    @GetMapping("/shift/confirmed")
+    public String showConfirmedShift(@RequestParam(name = "month", required = false) String month,
+                                     HttpSession session,
+                                     Model model) {
+        if (isInvalidSession(session)) return "redirect:/?error=already_logged_in";
+        User user = (User) session.getAttribute("user");
+        model.addAttribute("user", user);
+
+        String targetMonth = normalizeTargetMonth(month);
+        model.addAttribute("currentMonth", targetMonth);
+
+        List<ConfirmedShift> userConfirmedShifts = confirmedShiftRepo
+                .findByUserIdAndTargetMonth(user.getUserId(), targetMonth)
+                .stream()
+                .sorted(Comparator.comparing(
+                        ConfirmedShift::getStartTime,
+                        Comparator.nullsLast(Comparator.naturalOrder())
+                ))
+                .collect(Collectors.toList());
+
+        Map<String, String> confirmedMap = new HashMap<>();
+        Map<String, String> approvedPaidLeaveMap = new HashMap<>();
+        DateTimeFormatter hmFormatter = DateTimeFormatter.ofPattern("HH:mm");
+
+        for (ConfirmedShift cs : userConfirmedShifts) {
+            if ("休み".equals(cs.getLeaveType()) && cs.getStartTime() != null) {
+                int day = cs.getStartTime().getDayOfMonth();
+                confirmedMap.put("shift_in_" + user.getUserId() + "_" + targetMonth + "_" + day, "休み");
+                confirmedMap.put("shift_out_" + user.getUserId() + "_" + targetMonth + "_" + day, "休み");
+                continue;
+            }
+
+            if (cs.getStartTime() != null) {
+                int day = cs.getStartTime().getDayOfMonth();
+                confirmedMap.put("shift_in_" + user.getUserId() + "_" + targetMonth + "_" + day, cs.getStartTime().format(hmFormatter));
+            }
+            if (cs.getEndTime() != null) {
+                int day = cs.getEndTime().getDayOfMonth();
+                confirmedMap.put("shift_out_" + user.getUserId() + "_" + targetMonth + "_" + day, cs.getEndTime().format(hmFormatter));
+            }
+        }
+
+        List<Shift> userShifts = shiftRepo.findByUserIdAndTargetMonth(user.getUserId(), targetMonth);
+        for (Shift s : userShifts) {
+            if (isApprovedPaidLeave(s) && s.getStartTime() != null) {
+                int day = s.getStartTime().getDayOfMonth();
+                confirmedMap.put("shift_in_" + user.getUserId() + "_" + targetMonth + "_" + day, "有給");
+                confirmedMap.put("shift_out_" + user.getUserId() + "_" + targetMonth + "_" + day, "有給");
+                approvedPaidLeaveMap.put(targetMonth + "_" + day, "有給");
+            }
+        }
+
+        model.addAttribute("confirmedShifts", userConfirmedShifts);
+        model.addAttribute("confirmedMap", confirmedMap);
+        model.addAttribute("approvedPaidLeaveMap", approvedPaidLeaveMap);
+        model.addAttribute("remainingPaidLeaveDays", calcRemainingPaidLeave(user.getUserId()));
+
+        return "partner_shift_confirmed";
+    }
+
     @GetMapping("/shift/request")
     public String showShiftRequest(@RequestParam(name = "month", required = false) String month,
                                    HttpSession session,
@@ -484,30 +756,73 @@ model.addAttribute("clockAlertMessage", clockAlertMessage);
         model.addAttribute("currentMonth", targetMonth);
 
         List<Shift> userMonthShifts = new ArrayList<>();
+        List<Shift> myPaidLeaves = new ArrayList<>();
         Map<String, String> htmlShifts = new HashMap<>();
+        Map<String, String> approvedPaidLeaveMap = new HashMap<>();
         DateTimeFormatter hmFormatter = DateTimeFormatter.ofPattern("HH:mm");
 
         for (Shift s : shiftRepo.findAll()) {
-            if (user.getUserId().equals(s.getUserId())
-                    && s.getTargetMonth() != null
-                    && targetMonth.equals(s.getTargetMonth().trim())) {
+            if (!user.getUserId().equals(s.getUserId())) continue;
+
+            if (isPaidLeave(s)) {
+                myPaidLeaves.add(s);
+            }
+
+            if (isApprovedPaidLeave(s) && s.getStartTime() != null) {
+                LocalDate leaveDay = s.getStartTime().toLocalDate();
+                String leaveYm = (s.getTargetMonth() != null && !s.getTargetMonth().trim().isEmpty())
+                        ? s.getTargetMonth().trim()
+                        : leaveDay.format(DateTimeFormatter.ofPattern("yyyy-MM"));
+                int day = leaveDay.getDayOfMonth();
+                approvedPaidLeaveMap.put(leaveYm + "_" + day, "有給");
+
+                if (targetMonth.equals(leaveYm)) {
+                    htmlShifts.put("shift_in_" + user.getUserId() + "_" + targetMonth + "_" + day, "有給");
+                    htmlShifts.put("shift_out_" + user.getUserId() + "_" + targetMonth + "_" + day, "有給");
+                }
+            }
+
+            if (s.getTargetMonth() != null && targetMonth.equals(s.getTargetMonth().trim())) {
                 userMonthShifts.add(s);
+
+                boolean isDayOff = s.getLeaveType() != null && "休み".equals(s.getLeaveType().trim());
+                if (isDayOff) {
+                    LocalDate dayOffDate = (s.getStartTime() != null)
+                            ? s.getStartTime().toLocalDate()
+                            : (s.getEndTime() != null ? s.getEndTime().toLocalDate()
+                            : (s.getSubmittedAt() != null ? s.getSubmittedAt().toLocalDate() : null));
+                    if (dayOffDate != null && targetMonth.equals(dayOffDate.format(DateTimeFormatter.ofPattern("yyyy-MM")))) {
+                        int day = dayOffDate.getDayOfMonth();
+                        String inKey = "shift_in_" + user.getUserId() + "_" + targetMonth + "_" + day;
+                        String outKey = "shift_out_" + user.getUserId() + "_" + targetMonth + "_" + day;
+                        if (!"有給".equals(htmlShifts.get(inKey))) htmlShifts.put(inKey, "休み");
+                        if (!"有給".equals(htmlShifts.get(outKey))) htmlShifts.put(outKey, "休み");
+                    }
+                    continue;
+                }
 
                 if (s.getStartTime() != null) {
                     int day = s.getStartTime().getDayOfMonth();
                     String key = "shift_in_" + user.getUserId() + "_" + targetMonth + "_" + day;
-                    htmlShifts.put(key, s.getStartTime().format(hmFormatter));
+                    if (!"有給".equals(htmlShifts.get(key))) {
+                        htmlShifts.put(key, s.getStartTime().format(hmFormatter));
+                    }
                 }
                 if (s.getEndTime() != null) {
                     int day = s.getEndTime().getDayOfMonth();
                     String key = "shift_out_" + user.getUserId() + "_" + targetMonth + "_" + day;
-                    htmlShifts.put(key, s.getEndTime().format(hmFormatter));
+                    if (!"有給".equals(htmlShifts.get(key))) {
+                        htmlShifts.put(key, s.getEndTime().format(hmFormatter));
+                    }
                 }
             }
         }
 
         model.addAttribute("shifts", userMonthShifts);
         model.addAttribute("dbShifts", htmlShifts);
+        model.addAttribute("approvedPaidLeaveMap", approvedPaidLeaveMap);
+        model.addAttribute("myPaidLeaves", myPaidLeaves);
+        model.addAttribute("remainingPaidLeaveDays", calcRemainingPaidLeave(user.getUserId()));
 
         return "partner_shift_request";
     }
@@ -529,11 +844,13 @@ model.addAttribute("clockAlertMessage", clockAlertMessage);
                 (targetMonth != null && !targetMonth.trim().isEmpty()) ? targetMonth : monthParam
         );
         String resolvedLeave = trimOrNull(leaveTypeParam);
+        Set<String> approvedLeaveKeys = getApprovedPaidLeaveDateKeys(user.getUserId());
 
+        LocalDate today = LocalDate.now();
         boolean savedAny = false;
+        boolean skippedPastDate = false;
         LocalDateTime now = LocalDateTime.now();
 
-        // 日別フォーム（shift_in_<userId>_<YYYY-MM>_<day> 形式）で送信された場合の処理
         for (Map.Entry<String, String> entry : allParams.entrySet()) {
             String key = entry.getKey();
             String val = entry.getValue() != null ? entry.getValue().trim() : "";
@@ -560,19 +877,35 @@ model.addAttribute("clockAlertMessage", clockAlertMessage);
                         ? userIdFromKey
                         : user.getUserId();
 
-                String outKey = "shift_out_" + targetUserId + "_" + ymStr + "_" + day;
-                String endVal = allParams.getOrDefault(outKey, "").trim();
+                YearMonth ym = YearMonth.parse(ymStr);
+                int safeDay = Math.max(1, Math.min(day, ym.lengthOfMonth()));
 
-                if (val.isEmpty() && endVal.isEmpty()) {
+                // 有給承認済みの日は変更不可（希望シフト送信でも上書きしない）
+                if (approvedLeaveKeys.contains(ymStr + "_" + safeDay)) {
                     continue;
                 }
 
-                YearMonth ym = YearMonth.parse(ymStr);
-                int safeDay = Math.max(1, Math.min(day, ym.lengthOfMonth()));
+                String outKey = "shift_out_" + targetUserId + "_" + ymStr + "_" + day;
+                String endVal = allParams.getOrDefault(outKey, "").trim();
+
+                if ((val.isEmpty() || "有給".equals(val)) && (endVal.isEmpty() || "有給".equals(endVal))) {
+                    continue;
+                }
+
                 LocalDate baseDate = ym.atDay(safeDay);
 
-                LocalDateTime startDt = parseTimeToDateTime(val, baseDate);
-                LocalDateTime endDt = parseTimeToDateTime(endVal, baseDate);
+                if (baseDate.isBefore(today)) {
+                    skippedPastDate = true;
+                    continue;
+                }
+
+                boolean isDayOff = "休み".equals(val) || "休み".equals(endVal);
+                LocalDateTime startDt = isDayOff ? baseDate.atStartOfDay() : parseTimeToDateTime(val, baseDate);
+                LocalDateTime endDt = null;
+                if (!isDayOff) {
+                    endDt = parseTimeToDateTime(endVal, baseDate);
+                }
+                String rowLeaveType = isDayOff ? "休み" : resolvedLeave;
 
                 Shift shift = new Shift();
                 shift.setUserId(targetUserId);
@@ -580,7 +913,7 @@ model.addAttribute("clockAlertMessage", clockAlertMessage);
                 shift.setPeriodType(resolvePeriodType(periodType, safeDay));
                 shift.setStartTime(startDt);
                 shift.setEndTime(endDt);
-                shift.setLeaveType(resolvedLeave);
+                shift.setLeaveType(rowLeaveType);
                 shift.setSubmittedAt(now);
 
                 shiftRepo.save(shift);
@@ -588,34 +921,107 @@ model.addAttribute("clockAlertMessage", clockAlertMessage);
             }
         }
 
-        // 単一フォーム（targetMonth, startTime, endTime, leaveType, periodType）で送信された場合の処理
         if (!savedAny) {
             YearMonth ym = YearMonth.parse(resolvedMonth);
-            int fallbackDay = Math.min(LocalDate.now().getDayOfMonth(), ym.lengthOfMonth());
-            LocalDate baseDate = ym.atDay(fallbackDay);
-            LocalDateTime startDt = parseTimeToDateTime(startTimeParam, baseDate);
-            LocalDateTime endDt = parseTimeToDateTime(endTimeParam, baseDate);
+            int fallbackDay = Math.min(today.getDayOfMonth(), ym.lengthOfMonth());
+            if (!approvedLeaveKeys.contains(resolvedMonth + "_" + fallbackDay)) {
+                LocalDate baseDate = ym.atDay(fallbackDay);
+                boolean isDayOff = "休み".equals(startTimeParam) || "休み".equals(endTimeParam) || "休み".equals(resolvedLeave);
+                LocalDateTime startDt = isDayOff ? baseDate.atStartOfDay() : parseTimeToDateTime(startTimeParam, baseDate);
+                LocalDateTime endDt = null;
+                if (!isDayOff) {
+                    endDt = parseTimeToDateTime(endTimeParam, baseDate);
+                }
+                String rowLeaveType = isDayOff ? "休み" : resolvedLeave;
 
-            if (startDt != null || endDt != null || resolvedLeave != null) {
-                Shift shift = new Shift();
-                shift.setUserId(user.getUserId());
-                shift.setTargetMonth(resolvedMonth);
-                shift.setPeriodType(resolvePeriodType(periodType, fallbackDay));
-                shift.setStartTime(startDt);
-                shift.setEndTime(endDt);
-                shift.setLeaveType(resolvedLeave);
-                shift.setSubmittedAt(now);
+                if (startDt != null || endDt != null || rowLeaveType != null) {
+                    if (baseDate.isBefore(today)) {
+                        ra.addFlashAttribute("errorMsg", "過去の日付のシフトは申請できません。");
+                        return "redirect:/partner/shift/request?month=" + resolvedMonth;
+                    }
 
-                shiftRepo.save(shift);
-                savedAny = true;
+                    Shift shift = new Shift();
+                    shift.setUserId(user.getUserId());
+                    shift.setTargetMonth(resolvedMonth);
+                    shift.setPeriodType(resolvePeriodType(periodType, fallbackDay));
+                    shift.setStartTime(startDt);
+                    shift.setEndTime(endDt);
+                    shift.setLeaveType(rowLeaveType);
+                    shift.setSubmittedAt(now);
+
+                    shiftRepo.save(shift);
+                    savedAny = true;
+                }
             }
         }
 
+        if (skippedPastDate && !savedAny) {
+            ra.addFlashAttribute("errorMsg", "過去の日付のシフトは申請できません。");
+            return "redirect:/partner/shift/request?month=" + resolvedMonth;
+        }
+        if (skippedPastDate) {
+            ra.addFlashAttribute("errorMsg", "過去の日付は除外し、本日以降のデータのみ保存しました。");
+        }
         if (!savedAny) {
             ra.addFlashAttribute("errorMsg", "入力内容が空のため保存されませんでした。");
         }
 
         String redirectUrl = "/partner/shift/request?success=true&month=" + resolvedMonth;
         return "redirect:" + redirectUrl;
+    }
+
+    @PostMapping("/leave/apply")
+    public String applyPaidLeave(@RequestParam("leaveDate") String leaveDateStr,
+                                 HttpSession session,
+                                 RedirectAttributes ra) {
+        if (isInvalidSession(session)) return "redirect:/?error=already_logged_in";
+        User user = (User) session.getAttribute("user");
+
+        LocalDate leaveDate;
+        try {
+            leaveDate = LocalDate.parse(leaveDateStr.trim());
+        } catch (Exception e) {
+            ra.addFlashAttribute("errorMsg", "有給の対象日を正しく入力してください。");
+            return "redirect:/partner/shift/request";
+        }
+
+        if (leaveDate.isBefore(LocalDate.now())) {
+            String targetMonth = leaveDate.format(DateTimeFormatter.ofPattern("yyyy-MM"));
+            ra.addFlashAttribute("errorMsg", "過去の日付の有給は申請できません。");
+            return "redirect:/partner/shift/request?month=" + targetMonth;
+        }
+
+        String targetMonth = leaveDate.format(DateTimeFormatter.ofPattern("yyyy-MM"));
+        String periodType = resolvePeriodType(null, leaveDate.getDayOfMonth());
+
+        boolean alreadyApplied = shiftRepo.findAll().stream()
+                .anyMatch(s -> user.getUserId().equals(s.getUserId())
+                        && s.getStartTime() != null
+                        && leaveDate.equals(s.getStartTime().toLocalDate())
+                        && isPaidLeave(s)
+                        && !"有給(却下)".equals(s.getLeaveType().trim()));
+
+        if (alreadyApplied) {
+            ra.addFlashAttribute("errorMsg", leaveDate + " はすでに有給申請が登録されています。");
+            return "redirect:/partner/shift/request?month=" + targetMonth;
+        }
+
+        if (calcRemainingPaidLeave(user.getUserId()) <= 0) {
+            ra.addFlashAttribute("errorMsg", "有給の残日数がありません。");
+            return "redirect:/partner/shift/request?month=" + targetMonth;
+        }
+
+        Shift leaveShift = new Shift();
+        leaveShift.setUserId(user.getUserId());
+        leaveShift.setTargetMonth(targetMonth);
+        leaveShift.setPeriodType(periodType);
+        leaveShift.setStartTime(leaveDate.atStartOfDay());
+        leaveShift.setEndTime(leaveDate.atTime(23, 59, 59));
+        leaveShift.setLeaveType("有給(申請)");
+        leaveShift.setSubmittedAt(LocalDateTime.now());
+
+        shiftRepo.save(leaveShift);
+        ra.addFlashAttribute("success", leaveDate + " の有給を申請しました。");
+        return "redirect:/partner/shift/request?month=" + targetMonth;
     }
 }
