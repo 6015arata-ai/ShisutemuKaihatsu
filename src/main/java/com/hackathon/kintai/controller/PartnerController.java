@@ -285,7 +285,7 @@ public class PartnerController {
         List<Attendance> allHistories = attendanceRepo.findAllByUserIdOrderByStartTimeDesc(user.getUserId());
 
 // ========================================
-        // 打刻忘れ防止アラート（t_shift を参照）
+        // 打刻忘れ防止アラート（確定シフト / 有給チェック）
         // ========================================
         LocalDate todayForAlert = LocalDate.now();
         LocalDateTime nowForAlert = LocalDateTime.now();
@@ -297,11 +297,11 @@ public class PartnerController {
                 DateTimeFormatter.ofPattern("yyyy-MM")
         );
 
-        LocalDateTime shiftStart = null;
-        LocalDateTime shiftEnd = null;
-
         List<Shift> todayShifts =
                 shiftRepo.findByUserIdAndTargetMonth(user.getUserId(), currentMonth);
+
+        List<ConfirmedShift> todayConfirmedShifts =
+                confirmedShiftRepo.findByUserIdAndTargetMonth(user.getUserId(), currentMonth);
 
         boolean isPaidLeaveToday = todayShifts.stream()
                 .anyMatch(s -> s.getLeaveType() != null
@@ -311,25 +311,34 @@ public class PartnerController {
                         || (s.getSubmittedAt() != null && s.getSubmittedAt().toLocalDate().equals(todayForAlert))));
 
         if (!isPaidLeaveToday) {
-            for (Shift shift : todayShifts) {
-                String leaveType = (shift.getLeaveType() != null) ? shift.getLeaveType().trim() : "";
+            isPaidLeaveToday = todayConfirmedShifts.stream()
+                    .anyMatch(cs -> cs.getLeaveType() != null
+                            && cs.getLeaveType().trim().contains("有給")
+                            && ((cs.getStartTime() != null && cs.getStartTime().toLocalDate().equals(todayForAlert))
+                            || (cs.getEndTime() != null && cs.getEndTime().toLocalDate().equals(todayForAlert))));
+        }
+
+        LocalDateTime shiftStart = null;
+        LocalDateTime shiftEnd = null;
+
+        if (!isPaidLeaveToday) {
+            for (ConfirmedShift cs : todayConfirmedShifts) {
+                String leaveType = (cs.getLeaveType() != null) ? cs.getLeaveType().trim() : "";
                 if ("休み".equals(leaveType) || leaveType.contains("有給")) {
                     continue;
                 }
 
-                if (shift.getStartTime() != null
-                        && shift.getStartTime().toLocalDate().equals(todayForAlert)) {
-                    if (shiftStart == null
-                            || shift.getStartTime().isBefore(shiftStart)) {
-                        shiftStart = shift.getStartTime();
+                if (cs.getStartTime() != null
+                        && cs.getStartTime().toLocalDate().equals(todayForAlert)) {
+                    if (shiftStart == null || cs.getStartTime().isBefore(shiftStart)) {
+                        shiftStart = cs.getStartTime();
                     }
                 }
 
-                if (shift.getEndTime() != null
-                        && shift.getEndTime().toLocalDate().equals(todayForAlert)) {
-                    if (shiftEnd == null
-                            || shift.getEndTime().isAfter(shiftEnd)) {
-                        shiftEnd = shift.getEndTime();
+                if (cs.getEndTime() != null
+                        && cs.getEndTime().toLocalDate().equals(todayForAlert)) {
+                    if (shiftEnd == null || cs.getEndTime().isAfter(shiftEnd)) {
+                        shiftEnd = cs.getEndTime();
                     }
                 }
             }
@@ -353,6 +362,7 @@ public class PartnerController {
 
         model.addAttribute("clockAlert", clockAlert);
         model.addAttribute("clockAlertMessage", clockAlertMessage);
+
         // 本日の有給登録チェック（打刻時の注意表示用）
         boolean todayPaidLeave = false;
         String todayPaidLeaveLabel = "";
@@ -368,8 +378,6 @@ public class PartnerController {
         }
 
         if (!todayPaidLeave) {
-            List<ConfirmedShift> todayConfirmedShifts =
-                    confirmedShiftRepo.findByUserIdAndTargetMonth(user.getUserId(), currentMonth);
             for (ConfirmedShift cs : todayConfirmedShifts) {
                 if (cs.getStartTime() != null
                         && cs.getStartTime().toLocalDate().equals(todayForAlert)
@@ -384,35 +392,6 @@ public class PartnerController {
 
         model.addAttribute("todayPaidLeave", Boolean.valueOf(todayPaidLeave));
         model.addAttribute("todayPaidLeaveLabel", todayPaidLeaveLabel);
-
-        List<Attendance> filteredHistories;
-        String titleLabel = "全期間の";
-
-        if (startDate != null && !startDate.isEmpty() && endDate != null && !endDate.isEmpty()) {
-            try {
-                LocalDateTime startOfPeriod = LocalDate.parse(startDate).atStartOfDay();
-                LocalDateTime endOfPeriod = LocalDate.parse(endDate).atTime(23, 59, 59);
-
-                filteredHistories = allHistories.stream()
-                        .filter(h -> h.getStartTime() != null &&
-                                !h.getStartTime().isBefore(startOfPeriod) &&
-                                !h.getStartTime().isAfter(endOfPeriod))
-                        .collect(Collectors.toList());
-
-                DateTimeFormatter dtf = DateTimeFormatter.ofPattern("yyyy/MM/dd");
-                titleLabel = startOfPeriod.format(dtf) + " ～ " + endOfPeriod.format(dtf) + " の";
-
-            } catch (Exception e) {
-                filteredHistories = allHistories;
-                startDate = "";
-                endDate = "";
-            }
-        } else {
-            filteredHistories = allHistories;
-            startDate = "";
-            endDate = "";
-        }
-
         // 勤務履歴の「休憩開始」「休憩終了」に表示する時刻をセット
         LocalDateTime displayBreakStart = (breakStart != null)
                 ? breakStart
@@ -420,6 +399,8 @@ public class PartnerController {
         LocalDateTime displayBreakEnd = (breakStart != null)
                 ? null
                 : (LocalDateTime) session.getAttribute(lastBreakEndKey);
+
+                List<Attendance> filteredHistories = allHistories;
 
         boolean applied = false;
         for (Attendance h : filteredHistories) {
@@ -450,6 +431,8 @@ public class PartnerController {
         var departmentMembers = buildDepartmentMemberStatuses(user, currentStatus);
         var allMembersDirectory = buildAllMembersDirectory(user);
 
+        String titleLabel = "全期間の";
+        
         model.addAttribute("user", user);
         model.addAttribute("myDepartment", myDepartment);
         model.addAttribute("departmentMembers", departmentMembers);
