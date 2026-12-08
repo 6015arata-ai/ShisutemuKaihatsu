@@ -38,8 +38,9 @@ public class PartnerController {
     @Autowired private ShiftRepository shiftRepo;
     @Autowired private ConfirmedShiftRepository confirmedShiftRepo;
 
-    // セッションチェック共通ロジック（新しいUserのuserId / isActiveで判定）
+   // セッションチェック共通ロジック（新しいUserのuserId / isActiveで判定）
     private boolean isInvalidSession(HttpSession session) {
+        if (session == null) return true;
         User sessionUser = (User) session.getAttribute("user");
         if (sessionUser == null || sessionUser.getUserId() == null) return true;
         User dbUser = userRepo.findById(sessionUser.getUserId()).orElse(null);
