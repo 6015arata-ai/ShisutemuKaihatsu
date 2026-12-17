@@ -148,7 +148,7 @@ public class PartnerController {
                         .thenComparing(User::getUserId, Comparator.nullsLast(Comparator.naturalOrder())))
                 .collect(Collectors.toList());
 
-        var result = new ArrayList();
+       var result = new ArrayList();
         for (User member : deptUsers) {
             List<ConfirmedShift> memberConfirmedShifts = confirmedShiftRepo
                     .findByUserIdAndTargetMonth(member.getUserId(), currentMonth);
@@ -162,11 +162,6 @@ public class PartnerController {
                     .findFirst()
                     .orElse(null);
 
-            // 確定シフト上で本日出勤予定がないメンバーはスキップ
-            if (todayShift == null) {
-                continue;
-            }
-
             boolean isSelf = currentUser.getUserId().equals(member.getUserId());
             List<Attendance> memberHistories = attendanceRepo.findAllByUserIdOrderByStartTimeDesc(member.getUserId());
 
@@ -174,6 +169,22 @@ public class PartnerController {
                     .filter(a -> a.getStartTime() != null && today.equals(a.getStartTime().toLocalDate()))
                     .findFirst()
                     .orElse(null);
+
+            // 確定シフト上で本日出勤予定がなく、かつ本日の打刻もないメンバーはスキップ
+            if (todayShift == null && todayLatest == null) {
+                continue;
+            }
+
+            String shiftTime = "-";
+            if (todayShift != null && todayShift.getStartTime() != null) {
+                String startStr = todayShift.getStartTime().format(hmFormatter);
+                String endStr = (todayShift.getEndTime() != null)
+                        ? todayShift.getEndTime().format(hmFormatter)
+                        : "";
+                shiftTime = endStr.isEmpty() ? startStr : (startStr + " - " + endStr);
+            } else if (todayLatest != null) {
+                shiftTime = "シフト外";
+            }
 
             String statusCode;
             String statusLabel;
@@ -190,12 +201,6 @@ public class PartnerController {
                 statusCode = "OFF";
                 statusLabel = "未出勤";
             }
-
-            String startStr = todayShift.getStartTime().format(hmFormatter);
-            String endStr = (todayShift.getEndTime() != null)
-                    ? todayShift.getEndTime().format(hmFormatter)
-                    : "";
-            String shiftTime = endStr.isEmpty() ? startStr : (startStr + " - " + endStr);
 
             String todayWorkPlace = "-";
             if (todayLatest != null && todayLatest.getWorkPlace() != null && !todayLatest.getWorkPlace().trim().isEmpty()) {
@@ -216,10 +221,9 @@ public class PartnerController {
                     ? member.getMailAddress().trim() : "-");
             result.add(row);
         }
-
         return result;
     }
-
+    
     private List buildAllMembersDirectory(User currentUser) {
         List<User> allActiveUsers = userRepo.findAll().stream()
                 .filter(u -> !Boolean.FALSE.equals(u.getIsActive()))
@@ -365,13 +369,15 @@ public class PartnerController {
         model.addAttribute("clockAlertMessage", clockAlertMessage);
 
         // 本日の有給登録チェック（打刻時の注意表示用）
+      // 本日の有給登録チェック（承認済・確定分のみ打刻時の注意表示用）
         boolean todayPaidLeave = false;
         String todayPaidLeaveLabel = "";
 
         for (Shift shift : todayShifts) {
             if (shift.getStartTime() != null
                     && shift.getStartTime().toLocalDate().equals(todayForAlert)
-                    && isPaidLeave(shift)) {
+                    && shift.getLeaveType() != null
+                    && "有給(承認)".equals(shift.getLeaveType().trim())) {
                 todayPaidLeave = true;
                 todayPaidLeaveLabel = shift.getLeaveType().trim();
                 break;
@@ -383,7 +389,7 @@ public class PartnerController {
                 if (cs.getStartTime() != null
                         && cs.getStartTime().toLocalDate().equals(todayForAlert)
                         && cs.getLeaveType() != null
-                        && cs.getLeaveType().trim().startsWith("有給")) {
+                        && "有給(承認)".equals(cs.getLeaveType().trim())) {
                     todayPaidLeave = true;
                     todayPaidLeaveLabel = cs.getLeaveType().trim();
                     break;
@@ -394,14 +400,53 @@ public class PartnerController {
         model.addAttribute("todayPaidLeave", Boolean.valueOf(todayPaidLeave));
         model.addAttribute("todayPaidLeaveLabel", todayPaidLeaveLabel);
         // 勤務履歴の「休憩開始」「休憩終了」に表示する時刻をセット
-        LocalDateTime displayBreakStart = (breakStart != null)
+  LocalDateTime displayBreakStart = (breakStart != null)
                 ? breakStart
                 : (LocalDateTime) session.getAttribute(lastBreakStartKey);
         LocalDateTime displayBreakEnd = (breakStart != null)
                 ? null
                 : (LocalDateTime) session.getAttribute(lastBreakEndKey);
 
-                List<Attendance> filteredHistories = allHistories;
+        LocalDate parsedStart = null;
+        LocalDate parsedEnd = null;
+        try {
+            if (startDate != null && !startDate.trim().isEmpty()) {
+                parsedStart = LocalDate.parse(startDate.trim());
+            }
+        } catch (DateTimeParseException ignored) {
+        }
+        try {
+            if (endDate != null && !endDate.trim().isEmpty()) {
+                parsedEnd = LocalDate.parse(endDate.trim());
+            }
+        } catch (DateTimeParseException ignored) {
+        }
+
+        // 開始日 > 終了日の場合は入れ替える（入力ミス対策）
+        if (parsedStart != null && parsedEnd != null && parsedStart.isAfter(parsedEnd)) {
+            LocalDate tmp = parsedStart;
+            parsedStart = parsedEnd;
+            parsedEnd = tmp;
+        }
+
+        final LocalDate filterStart = parsedStart;
+        final LocalDate filterEnd = parsedEnd;
+
+        List<Attendance> filteredHistories = allHistories.stream()
+                .filter(h -> {
+                    if (h.getStartTime() == null) {
+                        return filterStart == null && filterEnd == null;
+                    }
+                    LocalDate workDate = h.getStartTime().toLocalDate();
+                    if (filterStart != null && workDate.isBefore(filterStart)) {
+                        return false;
+                    }
+                    if (filterEnd != null && workDate.isAfter(filterEnd)) {
+                        return false;
+                    }
+                    return true;
+                })
+                .collect(Collectors.toList());
 
         boolean applied = false;
         for (Attendance h : filteredHistories) {
@@ -432,8 +477,16 @@ public class PartnerController {
         var departmentMembers = buildDepartmentMemberStatuses(user, currentStatus);
         var allMembersDirectory = buildAllMembersDirectory(user);
 
-        String titleLabel = "全期間の";
-        
+        String titleLabel;
+        if (filterStart != null && filterEnd != null) {
+            titleLabel = filterStart + " 〜 " + filterEnd + " の";
+        } else if (filterStart != null) {
+            titleLabel = filterStart + " 以降の";
+        } else if (filterEnd != null) {
+            titleLabel = filterEnd + " 以前の";
+        } else {
+            titleLabel = "全期間の";
+        }
         model.addAttribute("user", user);
         model.addAttribute("myDepartment", myDepartment);
         model.addAttribute("departmentMembers", departmentMembers);
@@ -726,7 +779,7 @@ public String submitOvertimeRequest(
     public String resetPassword(@RequestParam String newPassword,
                                 @RequestParam String confirmPassword,
                                 HttpSession session,
-                                RedirectAttributes ra) {
+                               RedirectAttributes ra) {
         if (isInvalidSession(session)) return "redirect:/?error=already_logged_in";
 
         if (newPassword.matches(".*[^\\x21-\\x7e].*")) {
@@ -1077,7 +1130,21 @@ public String submitOvertimeRequest(
             ra.addFlashAttribute("errorMsg", "有給の残日数がありません。");
             return "redirect:/partner/shift/request?month=" + targetMonth;
         }
+if (calcRemainingPaidLeave(user.getUserId()) <= 0) {
+            ra.addFlashAttribute("errorMsg", "有給の残日数がありません。");
+            return "redirect:/partner/shift/request?month=" + targetMonth;
+        }
 
+        // 「申請中」の有給申請がすでに20件ある場合は追加申請をブロック
+        long pendingPaidLeaveCount = shiftRepo.findAll().stream()
+                .filter(s -> user.getUserId().equals(s.getUserId()))
+                .filter(s -> s.getLeaveType() != null && "有給(申請)".equals(s.getLeaveType().trim()))
+                .count();
+
+        if (pendingPaidLeaveCount >= 20) {
+            ra.addFlashAttribute("errorMsg", "「申請中」の有給申請は最大20件までです。");
+            return "redirect:/partner/shift/request?month=" + targetMonth;
+        }
         Shift leaveShift = new Shift();
         leaveShift.setUserId(user.getUserId());
         leaveShift.setTargetMonth(targetMonth);

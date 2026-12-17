@@ -517,39 +517,52 @@
                                                 <span class="badge bg-info text-dark"
                                                     th:text="${h.breakMinutes != null ? h.breakMinutes + '分' : (h.breakTimeDisplay ?: '-')}"></span>
                                                 <span class="text-muted small ms-1">実労働:</span>
-                                                <span class="badge bg-success" th:text="${h.workTime ?: '-'}"></span>
+                                                <span class="badge bg-success" th:text="${h.workTime ?: '-'}"></span><span class="text-muted small ms-1">勤務場所:</span>
+                                                <span class="badge bg-light text-dark border"
+                                                    th:text="${(h.workPlace != null and !#strings.isEmpty(#strings.trim(h.workPlace))) ? h.workPlace : '-'}"></span>
                                             </div>
 <div th:if="${h.overtimeReason != null and !#strings.isEmpty(#strings.trim(h.overtimeReason))}"
                                                 class="mb-2 px-2 py-1 rounded bg-warning-subtle border border-warning-subtle small text-dark">
                                                 <span class="badge bg-warning text-dark me-1">残業理由</span>
                                                 <span th:text="${h.overtimeReason}"></span>
                                             </div>
-                                            <div class="edit-panel shadow-sm w-100">
-                                                <form action="/admin/edit" method="post"
-                                                    class="d-flex flex-wrap align-items-center gap-2 m-0">
-                                                    <input type="hidden" name="filterUserId" th:value="${selectedUserId}">
-                                                    <input type="hidden" name="filterMonth" th:value="${selectedMonth}">
-                                                    <input type="hidden" name="filterStartDate" th:value="${selectedStartDate}">
-                                                    <input type="hidden" name="filterEndDate" th:value="${selectedEndDate}">
-                                                    <input type="hidden" name="id" th:value="${h.id}">
+                                           <form th:action="@{/admin/edit}" method="post"
+                                                    class="edit-panel bg-white p-2 rounded border mt-2 shadow-sm">
+                                                    <!-- 1段目：出勤・退勤 -->
+                                                    <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                                                        <input type="hidden" name="id" th:value="${h.id}">
+                                                        <input type="hidden" name="filterUserId" th:value="${filterUserId}">
+                                                        <input type="hidden" name="filterMonth" th:value="${filterMonth}">
+                                                        <input type="hidden" name="filterStartDate" th:value="${filterStartDate}">
+                                                        <input type="hidden" name="filterEndDate" th:value="${filterEndDate}">
 
-                                                    <span class="text-muted small fw-bold">修正:</span>
-                                                    <input type="datetime-local" name="startTime"
-                                                        th:value="${h.startTime != null ? #temporals.format(h.startTime, 'yyyy-MM-dd''T''HH:mm') : ''}"
-                                                        class="form-control form-control-sm" style="width: 195px;">
-                                                    <span class="text-muted small">～</span>
-                                                    <input type="datetime-local" name="endTime"
-                                                        th:value="${h.endTime != null ? #temporals.format(h.endTime, 'yyyy-MM-dd''T''HH:mm') : ''}"
-                                                        class="form-control form-control-sm" style="width: 195px;">
-                                                    <span class="text-muted small fw-bold ms-1">休憩(分):</span>
-                                                    <input type="number" name="breakMinutes"
-                                                        th:value="${h.calculatedBreakMinutes ?: 0}"
-                                                        class="form-control form-control-sm" style="width: 75px;"
-                                                        min="0">
-                                                    <button type="submit"
-                                                        class="btn btn-warning btn-sm fw-bold shadow-sm ms-auto text-dark">上書き保存</button>
+                                                        <span class="text-muted small fw-bold">出勤:</span>
+                                                        <input type="datetime-local" name="startTime"
+                                                            th:value="${h.startTime != null ? #temporals.format(h.startTime, 'yyyy-MM-dd''T''HH:mm') : ''}"
+                                                            class="form-control form-control-sm" style="width: auto;"
+                                                            required>
+                                                        <span class="text-muted small fw-bold">退勤:</span>
+                                                        <input type="datetime-local" name="endTime"
+                                                            th:value="${h.endTime != null ? #temporals.format(h.endTime, 'yyyy-MM-dd''T''HH:mm') : ''}"
+                                                            class="form-control form-control-sm" style="width: auto;">
+                                                    </div>
+
+                                                    <!-- 2段目：休憩(分)・勤務場所・保存ボタン -->
+                                                    <div class="d-flex flex-wrap align-items-center gap-2">
+                                                        <span class="text-muted small fw-bold">休憩(分):</span>
+                                                        <input type="number" name="breakMinutes"
+                                                            th:value="${h.calculatedBreakMinutes ?: 0}"
+                                                            class="form-control form-control-sm" style="width: 75px;"
+                                                            min="0">
+                                                        <span class="text-muted small fw-bold ms-1">勤務場所:</span>
+                                                        <input type="text" name="workPlace"
+                                                            th:value="${h.workPlace}"
+                                                            class="form-control form-control-sm" style="width: 150px;"
+                                                            maxlength="100" placeholder="本社、リモート など">
+                                                        <button type="submit"
+                                                            class="btn btn-warning btn-sm fw-bold shadow-sm ms-auto text-dark">上書き保存</button>
+                                                    </div>
                                                 </form>
-                                            </div>
                                         </td>
                                     </tr>
                                     <tr th:if="${#lists.isEmpty(histories)}">

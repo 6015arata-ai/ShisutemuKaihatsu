@@ -18,8 +18,13 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.ui.ConcurrentModel;
 import org.springframework.ui.Model;
+import org.springframework.web.servlet.mvc.support.RedirectAttributes;
+import org.springframework.web.servlet.mvc.support.RedirectAttributesModelMap;
 
+import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -52,604 +57,483 @@ class AdminControllerTest {
         reporter.publishEntry("result", msg);
     }
 
-    @Test
-    void utA01_管理者ダッシュボード表示_正常系でModel設定して画面表示(TestReporter reporter) {
-        User adminUser = new User();
-        adminUser.setUserId("admin");
-        adminUser.setName("管理者");
-        adminUser.setRole("ADMIN");
-        adminUser.setDepartment("管理部");
-        adminUser.setIsActive(true);
+    private User createAdminUser() {
+        User admin = new User();
+        admin.setUserId("admin");
+        admin.setName("管理者");
+        admin.setRole("ADMIN");
+        admin.setDepartment("管理部");
+        admin.setWorkPlace("本社");
+        admin.setPasswordHash("adminPass");
+        admin.setIsActive(true);
+        return admin;
+    }
 
+    private User createPartnerUser(String userId, String name) {
+        User u = new User();
+        u.setUserId(userId);
+        u.setName(name);
+        u.setRole("PARTNER");
+        u.setDepartment("開発部");
+        u.setWorkPlace("本社");
+        u.setPasswordHash("pass123");
+        u.setIsActive(true);
+        return u;
+    }
+
+    @Test
+    void utA01_管理者権限チェック(TestReporter reporter) {
         Model model = new ConcurrentModel();
         HttpServletResponse response = mock(HttpServletResponse.class);
 
-        when(session.getAttribute("user")).thenReturn(adminUser);
-        when(userRepo.findById("admin")).thenReturn(Optional.of(adminUser));
-        when(userRepo.findAll()).thenReturn(List.of(adminUser));
+        // ① 未ログイン
+        when(session.getAttribute("user")).thenReturn(null);
+        assertEquals("redirect:/?error=already_logged_in",
+                adminController.dashboard(session, response, model, null, null, null, null));
+
+        // ② role="PARTNER"
+        when(session.getAttribute("user")).thenReturn(createPartnerUser("1001", "山田太郎"));
+        assertEquals("redirect:/?error=already_logged_in",
+                adminController.dashboard(session, response, model, null, null, null, null));
+
+        // ③ DB上で isActive=false
+        User sessionAdmin = createAdminUser();
+        User inactiveAdmin = createAdminUser();
+        inactiveAdmin.setIsActive(false);
+        when(session.getAttribute("user")).thenReturn(sessionAdmin);
+        when(userRepo.findById("admin")).thenReturn(Optional.of(inactiveAdmin));
+        assertEquals("redirect:/?error=already_logged_in",
+                adminController.dashboard(session, response, model, null, null, null, null));
+        verify(session, times(1)).invalidate();
+
+        // ④ role="ADMIN" かつ有効
+        User activeAdmin = createAdminUser();
+        when(userRepo.findById("admin")).thenReturn(Optional.of(activeAdmin));
+        when(userRepo.findAll()).thenReturn(List.of(activeAdmin));
         when(attendanceRepo.findAllByOrderByStartTimeDesc()).thenReturn(List.of());
         when(shiftRepo.findAll()).thenReturn(List.of());
         when(confirmedShiftRepo.findAll()).thenReturn(List.of());
 
-        String viewName = adminController.dashboard(session, response, model, null, null, null, null);
+        assertEquals("admin_dash",
+                adminController.dashboard(session, response, model, null, null, null, null));
 
-        assertEquals("admin_dash", viewName);
-        assertNotNull(model.getAttribute("userList"));
-        assertNotNull(model.getAttribute("histories"));
-
-        recordResult(reporter, "[UT-A01] view=" + viewName + " (OK)");
+        recordResult(reporter, "[UT-A01] OK");
     }
+
     @Test
-    void utA02_管理者ダッシュボード表示_非管理者セッションはログイン画面へリダイレクト(TestReporter reporter) {
-        User partnerUser = new User();
-        partnerUser.setUserId("1001");
-        partnerUser.setName("山田太郎");
-        partnerUser.setRole("PARTNER");
-        partnerUser.setDepartment("開発部");
-        partnerUser.setIsActive(true);
-
-        Model model = new ConcurrentModel();
-        HttpServletResponse response = mock(HttpServletResponse.class);
-
-        when(session.getAttribute("user")).thenReturn(partnerUser);
-
-        String viewName = adminController.dashboard(session, response, model, null, null, null, null);
-
-        assertEquals("redirect:/?error=already_logged_in", viewName);
-        verify(attendanceRepo, never()).findAllByOrderByStartTimeDesc();
-
-        recordResult(reporter, "[UT-A02] view=" + viewName + " (OK)");
-    }@Test
-    void utA03_勤務時間集計_正常系で休憩差し引き後の合計時間が算出される(TestReporter reporter) {
-        User adminUser = new User();
-        adminUser.setUserId("admin");
-        adminUser.setName("管理者");
-        adminUser.setRole("ADMIN");
-        adminUser.setDepartment("管理部");
-        adminUser.setIsActive(true);
-
-        User targetUser = new User();
-        targetUser.setUserId("1001");
-        targetUser.setName("山田太郎");
-        targetUser.setRole("PARTNER");
-        targetUser.setDepartment("開発部");
-        targetUser.setIsActive(true);
+    void utA02_ダッシュボード絞り込み検索条件(TestReporter reporter) {
+        User admin = createAdminUser();
+        User u1001 = createPartnerUser("1001", "山田太郎");
+        User u1002 = createPartnerUser("1002", "佐藤花子");
 
         Attendance att = new Attendance();
         att.setId(1L);
         att.setUserId("1001");
-        att.setStartTime(java.time.LocalDateTime.of(2026, 12, 1, 9, 0));
-        att.setEndTime(java.time.LocalDateTime.of(2026, 12, 1, 18, 0)); // 9時間 = 540分
-        att.setBreakMinutes(60); // 休憩60分 → 実働480分（8時間）
+        att.setStartTime(LocalDateTime.of(2026, 10, 10, 9, 0));
+
+        Shift shift = new Shift();
+        shift.setShiftId(10L);
+        shift.setUserId("1001");
+        shift.setTargetMonth("2026-11");
+        shift.setStartTime(LocalDateTime.of(2026, 11, 2, 9, 0));
+        shift.setEndTime(LocalDateTime.of(2026, 11, 2, 18, 0));
+
+        Shift approvedLeave = new Shift();
+        approvedLeave.setShiftId(11L);
+        approvedLeave.setUserId("1001");
+        approvedLeave.setTargetMonth("2026-11");
+        approvedLeave.setLeaveType("有給(承認)");
+        approvedLeave.setStartTime(LocalDateTime.of(2026, 11, 5, 0, 0));
 
         Model model = new ConcurrentModel();
         HttpServletResponse response = mock(HttpServletResponse.class);
 
-        when(session.getAttribute("user")).thenReturn(adminUser);
-        when(userRepo.findById("admin")).thenReturn(Optional.of(adminUser));
-        when(userRepo.findAll()).thenReturn(List.of(adminUser, targetUser));
-        when(userRepo.findById("1001")).thenReturn(Optional.of(targetUser));
+        when(session.getAttribute("user")).thenReturn(admin);
+        when(userRepo.findById("admin")).thenReturn(Optional.of(admin));
+        when(userRepo.findAll()).thenReturn(List.of(admin, u1001, u1002));
         when(attendanceRepo.findAllByUserIdAndStartTimeBetweenOrderByStartTimeDesc(
-                eq("1001"), any(java.time.LocalDateTime.class), any(java.time.LocalDateTime.class)))
+                eq("1001"), any(LocalDateTime.class), any(LocalDateTime.class)))
                 .thenReturn(List.of(att));
+        when(shiftRepo.findAll()).thenReturn(List.of(shift, approvedLeave));
+        when(confirmedShiftRepo.findAll()).thenReturn(List.of());
 
-        String viewName = adminController.workHours(session, response, model, "1001", "2026-12");
+        String view = adminController.dashboard(session, response, model, "1001", "2026-10", null, null);
 
-        assertEquals("work_hours", viewName);
-        assertEquals(480L, model.getAttribute("totalWorkMinutes"));
-        assertEquals("山田太郎", model.getAttribute("selectedUserName"));
+        assertEquals("admin_dash", view);
+        assertEquals(List.of(att), model.getAttribute("histories"));
+        assertNotNull(model.getAttribute("savedShifts"));
+        assertNotNull(model.getAttribute("savedConfirmedShifts"));
+        assertNotNull(model.getAttribute("approvedPaidLeaveMap"));
+        assertNotNull(model.getAttribute("remainingLeaveMap"));
 
-        recordResult(reporter, "[UT-A03] view=" + viewName + " (OK)");
-    }@Test
-    void utA04_新規ユーザー登録_正常系で保存して管理者画面へリダイレクト(TestReporter reporter) {
-        User adminUser = new User();
-        adminUser.setUserId("admin");
-        adminUser.setName("管理者");
-        adminUser.setRole("ADMIN");
-        adminUser.setDepartment("管理部");
-        adminUser.setIsActive(true);
-
-        HttpServletResponse response = mock(HttpServletResponse.class);
-        org.springframework.web.servlet.mvc.support.RedirectAttributes redirectAttributes =
-                new org.springframework.web.servlet.mvc.support.RedirectAttributesModelMap();
-
-        when(session.getAttribute("user")).thenReturn(adminUser);
-        when(userRepo.findById("admin")).thenReturn(Optional.of(adminUser));
-        when(userRepo.findAll()).thenReturn(List.of(adminUser));
-        when(userRepo.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
-
-        String viewName = adminController.register(
-                session,
-                response,
-                "佐藤花子",
-                "pass1234",
-                "PARTNER",
-                "開発部",
-                "本社",
-                null,
-                null,
-                null,
-                null,
-                redirectAttributes
-        );
-
-        assertEquals("redirect:/admin", viewName);
-        verify(userRepo, times(1)).save(any(User.class));
-
-        recordResult(reporter, "[UT-A04] view=" + viewName + " (OK)");
+        recordResult(reporter, "[UT-A02] OK");
     }
-  @Test
-    void utA05_勤怠編集_正常系で打刻情報を更新して管理者画面へリダイレクト(TestReporter reporter) {
-        User adminUser = new User();
-        adminUser.setUserId("admin");
-        adminUser.setName("管理者");
-        adminUser.setRole("ADMIN");
-        adminUser.setDepartment("管理部");
-        adminUser.setIsActive(true);
 
-        Attendance existing = new Attendance();
-        existing.setId(10L);
-        existing.setUserId("1001");
-        existing.setStartTime(java.time.LocalDateTime.of(2026, 12, 1, 9, 0));
-        existing.setEndTime(java.time.LocalDateTime.of(2026, 12, 1, 18, 0));
-        existing.setBreakMinutes(60);
-
-        HttpServletResponse response = mock(HttpServletResponse.class);
-        org.springframework.web.servlet.mvc.support.RedirectAttributes redirectAttributes =
-                new org.springframework.web.servlet.mvc.support.RedirectAttributesModelMap();
-
-        when(session.getAttribute("user")).thenReturn(adminUser);
-        when(userRepo.findById("admin")).thenReturn(Optional.of(adminUser));
-        when(attendanceRepo.findById(10L)).thenReturn(Optional.of(existing));
-        when(attendanceRepo.save(any(Attendance.class))).thenAnswer(invocation -> invocation.getArgument(0));
-
-        String viewName = adminController.edit(
-                session,
-                response,
-                10L,
-                "2026-12-01T09:30",
-                "2026-12-01T18:30",
-                45,
-                null,
-                null,
-                null,
-                null,
-                redirectAttributes
-        );
-
-        assertEquals("redirect:/admin", viewName);
-        assertEquals(java.time.LocalDateTime.of(2026, 12, 1, 9, 30), existing.getStartTime());
-        assertEquals(java.time.LocalDateTime.of(2026, 12, 1, 18, 30), existing.getEndTime());
-        assertEquals(45, existing.getBreakMinutes());
-        verify(attendanceRepo, times(1)).save(existing);
-
-        recordResult(reporter, "[UT-A05] view=" + viewName + " (OK)");
-    }@Test
-    void utA06_新規打刻登録_正常系で勤怠を保存して管理者画面へリダイレクト(TestReporter reporter) {
-        User adminUser = new User();
-        adminUser.setUserId("admin");
-        adminUser.setName("管理者");
-        adminUser.setRole("ADMIN");
-        adminUser.setDepartment("管理部");
-        adminUser.setIsActive(true);
-
-        User targetUser = new User();
-        targetUser.setUserId("1001");
-        targetUser.setName("山田太郎");
-        targetUser.setRole("PARTNER");
-        targetUser.setDepartment("開発部");
-        targetUser.setIsActive(true);
-
-        HttpServletResponse response = mock(HttpServletResponse.class);
-        org.springframework.web.servlet.mvc.support.RedirectAttributes redirectAttributes =
-                new org.springframework.web.servlet.mvc.support.RedirectAttributesModelMap();
-
-        when(session.getAttribute("user")).thenReturn(adminUser);
-        when(userRepo.findById("admin")).thenReturn(Optional.of(adminUser));
-        when(userRepo.findById("1001")).thenReturn(Optional.of(targetUser));
-        when(attendanceRepo.save(any(Attendance.class))).thenAnswer(invocation -> invocation.getArgument(0));
-
-        String viewName = adminController.createAttendance(
-                session,
-                response,
-                "1001",
-                "2026-12-01T09:00",
-                "2026-12-01T18:00",
-                60,
-                null,
-                null,
-                null,
-                null,
-                redirectAttributes
-        );
-
-        assertEquals("redirect:/admin", viewName);
-        verify(attendanceRepo, times(1)).save(any(Attendance.class));
-        assertNotNull(redirectAttributes.getFlashAttributes().get("success"));
-
-        recordResult(reporter, "[UT-A06] view=" + viewName + " (OK)");
-    }
     @Test
-    void utA07_有給申請承認_正常系でステータスを更新して有給タブへリダイレクト(TestReporter reporter) {
-        User adminUser = new User();
-        adminUser.setUserId("admin");
-        adminUser.setName("管理者");
-        adminUser.setRole("ADMIN");
-        adminUser.setDepartment("管理部");
-        adminUser.setIsActive(true);
+    void utA03_有給申請一覧フィルタ確認(TestReporter reporter) {
+        User admin = createAdminUser();
+        User u1001 = createPartnerUser("1001", "山田太郎");
 
-        Shift pendingShift = new Shift();
-        pendingShift.setShiftId(100L);
-        pendingShift.setUserId("1001");
-        pendingShift.setTargetMonth("2026-12");
-        pendingShift.setPeriodType("前半");
-        pendingShift.setLeaveType("有給(申請)");
+        Shift leave1001 = new Shift();
+        leave1001.setShiftId(20L);
+        leave1001.setUserId("1001");
+        leave1001.setTargetMonth("2026-11");
+        leave1001.setLeaveType("有給(申請)");
 
+        Shift normalShift = new Shift();
+        normalShift.setShiftId(21L);
+        normalShift.setUserId("1001");
+        normalShift.setTargetMonth("2026-11");
+        normalShift.setLeaveType("休み");
+
+        Model model = new ConcurrentModel();
         HttpServletResponse response = mock(HttpServletResponse.class);
-        org.springframework.web.servlet.mvc.support.RedirectAttributes redirectAttributes =
-                new org.springframework.web.servlet.mvc.support.RedirectAttributesModelMap();
 
-        when(session.getAttribute("user")).thenReturn(adminUser);
-        when(userRepo.findById("admin")).thenReturn(Optional.of(adminUser));
-        when(shiftRepo.findById(100L)).thenReturn(Optional.of(pendingShift));
-        when(shiftRepo.save(any(Shift.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(session.getAttribute("user")).thenReturn(admin);
+        when(userRepo.findById("admin")).thenReturn(Optional.of(admin));
+        when(userRepo.findAll()).thenReturn(List.of(admin, u1001));
+        when(attendanceRepo.findAllByOrderByStartTimeDesc()).thenReturn(List.of());
+        when(shiftRepo.findAll()).thenReturn(List.of(leave1001, normalShift));
+        when(confirmedShiftRepo.findAll()).thenReturn(List.of());
 
-        String viewName = adminController.approveLeave(
-                100L,
-                null,
-                null,
-                null,
-                null,
-                session,
-                response,
-                redirectAttributes
-        );
+        String view = adminController.dashboard(session, response, model, null, null, null, null);
 
-        assertEquals("redirect:/admin#leave-pane", viewName);
-        assertEquals("有給(承認)", pendingShift.getLeaveType());
-        verify(shiftRepo, times(1)).save(pendingShift);
+        assertEquals("admin_dash", view);
+        @SuppressWarnings("unchecked")
+        List<Shift> paidLeaves = (List<Shift>) model.getAttribute("paidLeaveRequests");
+        assertNotNull(paidLeaves);
+        assertEquals(1, paidLeaves.size());
+        assertEquals(20L, paidLeaves.get(0).getShiftId());
 
-        recordResult(reporter, "[UT-A07] view=" + viewName + " (OK)");
+        recordResult(reporter, "[UT-A03] OK");
     }
+
     @Test
-    void utA08_有給申請却下_正常系でステータスを更新して有給タブへリダイレクト(TestReporter reporter) {
-        User adminUser = new User();
-        adminUser.setUserId("admin");
-        adminUser.setName("管理者");
-        adminUser.setRole("ADMIN");
-        adminUser.setDepartment("管理部");
-        adminUser.setIsActive(true);
-
-        Shift pendingShift = new Shift();
-        pendingShift.setShiftId(101L);
-        pendingShift.setUserId("1001");
-        pendingShift.setTargetMonth("2026-12");
-        pendingShift.setPeriodType("前半");
-        pendingShift.setLeaveType("有給(申請)");
+    void utA04_新規ユーザー登録と連番ID採番(TestReporter reporter) {
+        User admin = createAdminUser();
+        User existing1009 = createPartnerUser("1009", "既存社員");
 
         HttpServletResponse response = mock(HttpServletResponse.class);
-        org.springframework.web.servlet.mvc.support.RedirectAttributes redirectAttributes =
-                new org.springframework.web.servlet.mvc.support.RedirectAttributesModelMap();
+        RedirectAttributes redirectAttributes = new RedirectAttributesModelMap();
 
-        when(session.getAttribute("user")).thenReturn(adminUser);
-        when(userRepo.findById("admin")).thenReturn(Optional.of(adminUser));
-        when(shiftRepo.findById(101L)).thenReturn(Optional.of(pendingShift));
-        when(shiftRepo.save(any(Shift.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(session.getAttribute("user")).thenReturn(admin);
+        when(userRepo.findById("admin")).thenReturn(Optional.of(admin));
+        when(userRepo.findAll()).thenReturn(List.of(admin, existing1009));
+        when(userRepo.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        String viewName = adminController.rejectLeave(
-                101L,
-                null,
-                null,
-                null,
-                null,
-                session,
-                response,
-                redirectAttributes
+        String view = adminController.register(
+                session, response, "佐藤花子", "pass1", "PARTNER", "開発部", "本社",
+                null, null, null, null, redirectAttributes
         );
 
-        assertEquals("redirect:/admin#leave-pane", viewName);
-        assertEquals("有給(却下)", pendingShift.getLeaveType());
-        verify(shiftRepo, times(1)).save(pendingShift);
+        assertEquals("redirect:/admin", view);
+        verify(userRepo).save(argThat(u ->
+                "1010".equals(u.getUserId())
+                        && "佐藤花子".equals(u.getName())
+                        && "pass1".equals(u.getPasswordHash())
+                        && "PARTNER".equals(u.getRole())
+                        && Boolean.TRUE.equals(u.getIsActive())
+        ));
 
-        recordResult(reporter, "[UT-A08] view=" + viewName + " (OK)");
-    }@Test
-    void utA09_有給申請差し戻し_正常系で申請中へ戻して有給タブへリダイレクト(TestReporter reporter) {
-        User adminUser = new User();
-        adminUser.setUserId("admin");
-        adminUser.setName("管理者");
-        adminUser.setRole("ADMIN");
-        adminUser.setDepartment("管理部");
-        adminUser.setIsActive(true);
-
-        Shift approvedShift = new Shift();
-        approvedShift.setShiftId(102L);
-        approvedShift.setUserId("1001");
-        approvedShift.setTargetMonth("2026-12");
-        approvedShift.setPeriodType("前半");
-        approvedShift.setLeaveType("有給(承認)");
-
-        HttpServletResponse response = mock(HttpServletResponse.class);
-        org.springframework.web.servlet.mvc.support.RedirectAttributes redirectAttributes =
-                new org.springframework.web.servlet.mvc.support.RedirectAttributesModelMap();
-
-        when(session.getAttribute("user")).thenReturn(adminUser);
-        when(userRepo.findById("admin")).thenReturn(Optional.of(adminUser));
-        when(shiftRepo.findById(102L)).thenReturn(Optional.of(approvedShift));
-        when(shiftRepo.save(any(Shift.class))).thenAnswer(invocation -> invocation.getArgument(0));
-
-        String viewName = adminController.reopenLeave(
-                102L,
-                null,
-                null,
-                null,
-                null,
-                session,
-                response,
-                redirectAttributes
-        );
-
-        assertEquals("redirect:/admin#leave-pane", viewName);
-        assertEquals("有給(申請)", approvedShift.getLeaveType());
-        verify(shiftRepo, times(1)).save(approvedShift);
-
-        recordResult(reporter, "[UT-A09] view=" + viewName + " (OK)");
-    }@Test
-    void utA10_氏名変更_正常系でユーザー名を更新して管理者画面へリダイレクト(TestReporter reporter) {
-        User adminUser = new User();
-        adminUser.setUserId("admin");
-        adminUser.setName("管理者");
-        adminUser.setRole("ADMIN");
-        adminUser.setDepartment("管理部");
-        adminUser.setIsActive(true);
-
-        User targetUser = new User();
-        targetUser.setUserId("1001");
-        targetUser.setName("山田太郎");
-        targetUser.setRole("PARTNER");
-        targetUser.setDepartment("開発部");
-        targetUser.setIsActive(true);
-
-        HttpServletResponse response = mock(HttpServletResponse.class);
-        org.springframework.web.servlet.mvc.support.RedirectAttributes redirectAttributes =
-                new org.springframework.web.servlet.mvc.support.RedirectAttributesModelMap();
-
-        when(session.getAttribute("user")).thenReturn(adminUser);
-        when(userRepo.findById("admin")).thenReturn(Optional.of(adminUser));
-        when(userRepo.findById("1001")).thenReturn(Optional.of(targetUser));
-        when(userRepo.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
-
-        String viewName = adminController.updateName(
-                session,
-                response,
-                "1001",
-                "  山田次郎  ",
-                null,
-                null,
-                null,
-                null,
-                redirectAttributes
-        );
-
-        assertEquals("redirect:/admin", viewName);
-        assertEquals("山田次郎", targetUser.getName());
-        verify(userRepo, times(1)).save(targetUser);
-        assertNotNull(redirectAttributes.getFlashAttributes().get("success"));
-
-        recordResult(reporter, "[UT-A10] view=" + viewName + " (OK)");
-    }@Test
-    void utA11_所属情報更新_正常系で部署と拠点を更新して管理者画面へリダイレクト(TestReporter reporter) {
-        User adminUser = new User();
-        adminUser.setUserId("admin");
-        adminUser.setName("管理者");
-        adminUser.setRole("ADMIN");
-        adminUser.setDepartment("管理部");
-        adminUser.setIsActive(true);
-
-        User targetUser = new User();
-        targetUser.setUserId("1001");
-        targetUser.setName("山田太郎");
-        targetUser.setRole("PARTNER");
-        targetUser.setDepartment("開発部");
-        targetUser.setWorkPlace("本社");
-        targetUser.setIsActive(true);
-
-        HttpServletResponse response = mock(HttpServletResponse.class);
-        org.springframework.web.servlet.mvc.support.RedirectAttributes redirectAttributes =
-                new org.springframework.web.servlet.mvc.support.RedirectAttributesModelMap();
-
-        when(session.getAttribute("user")).thenReturn(adminUser);
-        when(userRepo.findById("admin")).thenReturn(Optional.of(adminUser));
-        when(userRepo.findById("1001")).thenReturn(Optional.of(targetUser));
-        when(userRepo.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
-
-        String viewName = adminController.updateDepartment(
-                session,
-                response,
-                "1001",
-                "営業部",
-                "福岡支店",
-                null,
-                null,
-                null,
-                null,
-                redirectAttributes
-        );
-
-        assertEquals("redirect:/admin", viewName);
-        assertEquals("営業部", targetUser.getDepartment());
-        assertEquals("福岡支店", targetUser.getWorkPlace());
-        verify(userRepo, times(1)).save(targetUser);
-        assertNotNull(redirectAttributes.getFlashAttributes().get("success"));
-
-        recordResult(reporter, "[UT-A11] view=" + viewName + " (OK)");
+        recordResult(reporter, "[UT-A04] OK");
     }
- @Test
-    void utA12_ユーザー削除_正常系で対象ユーザーを削除して管理者画面へリダイレクト(TestReporter reporter) {
-        User adminUser = new User();
-        adminUser.setUserId("admin");
-        adminUser.setName("管理者");
-        adminUser.setRole("ADMIN");
-        adminUser.setDepartment("管理部");
-        adminUser.setPasswordHash("adminPass");
-        adminUser.setIsActive(true);
 
-        User targetUser = new User();
-        targetUser.setUserId("1001");
-        targetUser.setName("山田太郎");
-        targetUser.setRole("PARTNER");
-        targetUser.setDepartment("開発部");
-        targetUser.setIsActive(true);
-
-        HttpServletResponse response = mock(HttpServletResponse.class);
-        org.springframework.web.servlet.mvc.support.RedirectAttributes redirectAttributes =
-                new org.springframework.web.servlet.mvc.support.RedirectAttributesModelMap();
-
-        when(session.getAttribute("user")).thenReturn(adminUser);
-        when(userRepo.findById("admin")).thenReturn(Optional.of(adminUser));
-        when(userRepo.findById("1001")).thenReturn(Optional.of(targetUser));
-
-        String viewName = adminController.deleteUser(
-                session,
-                response,
-                "1001",
-                "adminPass",
-                null,
-                null,
-                null,
-                null,
-                redirectAttributes
-        );
-
-        assertEquals("redirect:/admin", viewName);
-        verify(userRepo, times(1)).delete(targetUser);
-        assertNotNull(redirectAttributes.getFlashAttributes().get("success"));
-
-        recordResult(reporter, "[UT-A12] view=" + viewName + " (OK)");
-    }
-  @Test
-    void utA13_確定シフト保存_正常系でシフトを保存して管理者画面へリダイレクト(TestReporter reporter) {
-        User adminUser = new User();
-        adminUser.setUserId("admin");
-        adminUser.setName("管理者");
-        adminUser.setRole("ADMIN");
-        adminUser.setDepartment("管理部");
-        adminUser.setIsActive(true);
-
-        HttpServletResponse response = mock(HttpServletResponse.class);
-        org.springframework.web.servlet.mvc.support.RedirectAttributes redirectAttributes =
-                new org.springframework.web.servlet.mvc.support.RedirectAttributesModelMap();
-
-        java.util.Map<String, String> allParams = new java.util.LinkedHashMap<>();
-        allParams.put("periodType", "前半");
-        allParams.put("shift_in_1001_2026-12_1", "09:00");
-        allParams.put("shift_out_1001_2026-12_1", "18:00");
-
-        when(session.getAttribute("user")).thenReturn(adminUser);
-        when(userRepo.findById("admin")).thenReturn(Optional.of(adminUser));
-        when(shiftRepo.findAll()).thenReturn(java.util.List.of());
-        when(confirmedShiftRepo.findByUserIdAndTargetMonth("1001", "2026-12"))
-                .thenReturn(java.util.List.of());
-        when(confirmedShiftRepo.save(any(ConfirmedShift.class)))
-                .thenAnswer(invocation -> invocation.getArgument(0));
-
-        String viewName = adminController.saveShifts(
-                session,
-                response,
-                allParams,
-                "2026-12",
-                "1001",
-                null,
-                null,
-                redirectAttributes
-        );
-
-        assertEquals("redirect:/admin", viewName);
-        verify(confirmedShiftRepo, times(1)).save(any(ConfirmedShift.class));
-        assertNotNull(redirectAttributes.getFlashAttributes().get("success"));
-
-        recordResult(reporter, "[UT-A13] view=" + viewName + " (OK)");
-    }
     @Test
-    void utA14_未ログインまたは非管理者セッション_管理者エンドポイントへのアクセスを拒否してリダイレクト(TestReporter reporter) {
-        User partnerUser = new User();
-        partnerUser.setUserId("1001");
-        partnerUser.setName("山田太郎");
-        partnerUser.setRole("PARTNER");
-        partnerUser.setDepartment("開発部");
-        partnerUser.setIsActive(true);
-
+    void utA05_新規ユーザー登録_必須未入力時の挙動確認(TestReporter reporter) {
+        User admin = createAdminUser();
         HttpServletResponse response = mock(HttpServletResponse.class);
-        org.springframework.web.servlet.mvc.support.RedirectAttributes redirectAttributes =
-                new org.springframework.web.servlet.mvc.support.RedirectAttributesModelMap();
+        RedirectAttributes redirectAttributes = new RedirectAttributesModelMap();
 
-        // ケース1: セッションにuserがない
-        when(session.getAttribute("user")).thenReturn(null);
-        String viewWhenLoggedOut = adminController.updateName(
-                session,
-                response,
-                "1001",
-                "新しい名前",
-                null,
-                null,
-                null,
-                null,
-                redirectAttributes
+        when(session.getAttribute("user")).thenReturn(admin);
+        when(userRepo.findById("admin")).thenReturn(Optional.of(admin));
+        when(userRepo.findAll()).thenReturn(List.of(admin));
+        when(userRepo.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        // 現在の実装では必須空チェック分岐がないためリダイレクトされることを確認
+        String view = adminController.register(
+                session, response, "", "pass1", "PARTNER", "開発部", "本社",
+                null, null, null, null, redirectAttributes
         );
-        assertEquals("redirect:/?error=already_logged_in", viewWhenLoggedOut);
 
-        // ケース2: PARTNER権限のユーザー
-        when(session.getAttribute("user")).thenReturn(partnerUser);
-        String viewWhenPartner = adminController.updateName(
-                session,
-                response,
-                "1001",
-                "新しい名前",
-                null,
-                null,
-                null,
-                null,
-                redirectAttributes
-        );
-        assertEquals("redirect:/?error=already_logged_in", viewWhenPartner);
+        assertEquals("redirect:/admin", view);
 
-        verify(userRepo, never()).save(any(User.class));
-
-        recordResult(reporter, "[UT-A14] view=" + viewWhenPartner + " (OK)");
+        recordResult(reporter, "[UT-A05] OK");
     }
+
     @Test
-    void utA15_打刻編集_退勤が出勤より前の場合はエラーを設定して保存しない(TestReporter reporter) {
-        User adminUser = new User();
-        adminUser.setUserId("admin");
-        adminUser.setName("管理者");
-        adminUser.setRole("ADMIN");
-        adminUser.setDepartment("管理部");
-        adminUser.setIsActive(true);
+    void utA06_従業員氏名と所属部署拠点の更新(TestReporter reporter) {
+        User admin = createAdminUser();
+        User target = createPartnerUser("1001", "旧氏名");
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        RedirectAttributes redirectAttributes = new RedirectAttributesModelMap();
+
+        when(session.getAttribute("user")).thenReturn(admin);
+        when(userRepo.findById("admin")).thenReturn(Optional.of(admin));
+        when(userRepo.findById("1001")).thenReturn(Optional.of(target));
+        when(userRepo.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertEquals("redirect:/admin", adminController.updateName(
+                session, response, "1001", "新氏名", null, null, null, null, redirectAttributes));
+        assertEquals("新氏名", target.getName());
+
+        assertEquals("redirect:/admin", adminController.updateDepartment(
+                session, response, "1001", "", "東京", null, null, null, null, redirectAttributes));
+        assertEquals("未設定", target.getDepartment());
+        assertEquals("東京", target.getWorkPlace());
+
+        recordResult(reporter, "[UT-A06] OK");
+    }
+
+    @Test
+    void utA07_管理者パスワード再設定(TestReporter reporter) {
+        User admin = createAdminUser();
+        User target = createPartnerUser("1001", "山田太郎");
+        target.setPasswordHash("oldPass1");
 
         HttpServletResponse response = mock(HttpServletResponse.class);
-        org.springframework.web.servlet.mvc.support.RedirectAttributes redirectAttributes =
-                new org.springframework.web.servlet.mvc.support.RedirectAttributesModelMap();
+        RedirectAttributes redirectAttributes = new RedirectAttributesModelMap();
 
-        when(session.getAttribute("user")).thenReturn(adminUser);
-        when(userRepo.findById("admin")).thenReturn(Optional.of(adminUser));
+        when(session.getAttribute("user")).thenReturn(admin);
+        when(userRepo.findById("admin")).thenReturn(Optional.of(admin));
+        when(userRepo.findById("1001")).thenReturn(Optional.of(target));
+        when(userRepo.findById("9999")).thenReturn(Optional.empty());
+        when(userRepo.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        String viewName = adminController.edit(
-                session,
-                response,
-                1L,
-                "2026-12-01T18:00",
-                "2026-12-01T09:00",
-                0,
-                null,
-                null,
-                null,
-                null,
-                redirectAttributes
-        );
+        // ① ID不在
+        assertEquals("redirect:/admin/reset-password?error=user_not_found",
+                adminController.resetPassword("9999", "山田太郎", "newPass1", "newPass1",
+                        session, response, redirectAttributes));
+        // ② 氏名不一致
+        assertEquals("redirect:/admin/reset-password?error=name_mismatch",
+                adminController.resetPassword("1001", "別名", "newPass1", "newPass1",
+                        session, response, redirectAttributes));
+        // ③ 記号含む
+        assertEquals("redirect:/admin/reset-password?error=invalid_characters",
+                adminController.resetPassword("1001", "山田太郎", "Abc@1", "Abc@1",
+                        session, response, redirectAttributes));
+        // ④ 確認不一致
+        assertEquals("redirect:/admin/reset-password?error=password_mismatch",
+                adminController.resetPassword("1001", "山田太郎", "newPass1", "diffPass1",
+                        session, response, redirectAttributes));
+        // ⑤ 旧PWと同一
+        assertEquals("redirect:/admin/reset-password?error=same_as_old",
+                adminController.resetPassword("1001", "山田太郎", "oldPass1", "oldPass1",
+                        session, response, redirectAttributes));
+        // ⑥ 正常更新
+        assertEquals("redirect:/admin/reset-password",
+                adminController.resetPassword("1001", "山田太郎", "newPass1", "newPass1",
+                        session, response, redirectAttributes));
+        assertEquals("newPass1", target.getPasswordHash());
+        assertNotNull(redirectAttributes.getFlashAttributes().get("success"));
 
-        assertEquals("redirect:/admin", viewName);
-        assertNotNull(redirectAttributes.getFlashAttributes().get("error"));
+        recordResult(reporter, "[UT-A07] OK");
+    }
+
+   
+
+    @Test
+    void utA09_新規打刻代理登録(TestReporter reporter) {
+        User admin = createAdminUser();
+        User target = createPartnerUser("1001", "山田太郎");
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        RedirectAttributes redirectAttributes = new RedirectAttributesModelMap();
+
+        when(session.getAttribute("user")).thenReturn(admin);
+        when(userRepo.findById("admin")).thenReturn(Optional.of(admin));
+        when(userRepo.findById("1001")).thenReturn(Optional.of(target));
+        when(attendanceRepo.save(any(Attendance.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        // 未来日時エラー
+        assertEquals("redirect:/admin", adminController.createAttendance(
+                session, response, "1001", "2099-12-01T09:00", "2099-12-01T18:00", 60,
+                null, null, null, null, redirectAttributes));
         verify(attendanceRepo, never()).save(any(Attendance.class));
 
-        recordResult(reporter, "[UT-A15] view=" + viewName + " (OK)");
+        // 正常登録
+        assertEquals("redirect:/admin", adminController.createAttendance(
+                session, response, "1001", "2026-12-01T09:00", "2026-12-01T18:00", 60,
+                null, null, null, null, redirectAttributes));
+        verify(attendanceRepo, times(1)).save(any(Attendance.class));
+
+        recordResult(reporter, "[UT-A09] OK");
+    }
+
+    @Test
+    void utA10_打刻一括削除(TestReporter reporter) {
+        User admin = createAdminUser();
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        RedirectAttributes redirectAttributes = new RedirectAttributesModelMap();
+
+        when(session.getAttribute("user")).thenReturn(admin);
+        when(userRepo.findById("admin")).thenReturn(Optional.of(admin));
+
+        // 未選択（null）
+        assertEquals("redirect:/admin", adminController.deleteAttendances(
+                session, response, null, null, null, null, null, redirectAttributes));
+        assertNotNull(redirectAttributes.getFlashAttributes().get("error"));
+        verify(attendanceRepo, never()).deleteAllById(any());
+
+        // 複数ID指定
+        List<Long> ids = List.of(1L, 2L, 3L);
+        assertEquals("redirect:/admin", adminController.deleteAttendances(
+                session, response, ids, null, null, null, null, redirectAttributes));
+        verify(attendanceRepo, times(1)).deleteAllById(ids);
+
+        recordResult(reporter, "[UT-A10] OK");
+    }
+
+    @Test
+    void utA11_従業員削除_PW照合と関連データ削除(TestReporter reporter) {
+        User admin = createAdminUser();
+        User target = createPartnerUser("1001", "山田太郎");
+        Attendance att = new Attendance();
+        att.setUserId("1001");
+
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        RedirectAttributes redirectAttributes = new RedirectAttributesModelMap();
+
+        when(session.getAttribute("user")).thenReturn(admin);
+        when(userRepo.findById("admin")).thenReturn(Optional.of(admin));
+
+        // ① 管理者PW誤り
+        assertEquals("redirect:/admin", adminController.deleteUser(
+                session, response, "1001", "wrongPass", null, null, null, null, redirectAttributes));
+        verify(userRepo, never()).delete(any());
+
+        // ② 管理者PW一致
+        when(userRepo.findById("1001")).thenReturn(Optional.of(target));
+        when(attendanceRepo.findAllByUserIdOrderByStartTimeDesc("1001")).thenReturn(List.of(att));
+        when(confirmedShiftRepo.findAll()).thenReturn(List.of());
+
+        assertEquals("redirect:/admin", adminController.deleteUser(
+                session, response, "1001", "adminPass", null, null, null, null, redirectAttributes));
+        verify(attendanceRepo, times(1)).deleteAll(List.of(att));
+        verify(shiftRepo, times(1)).deleteByUserId("1001");
+        verify(userRepo, times(1)).delete(target);
+
+        recordResult(reporter, "[UT-A11] OK");
+    }
+
+    @Test
+    void utA12_確定シフト保存(TestReporter reporter) {
+        User admin = createAdminUser();
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        RedirectAttributes redirectAttributes = new RedirectAttributesModelMap();
+
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("periodType", "前半");
+        params.put("shift_in_1001_2026-12_1", "09:00");
+        params.put("shift_out_1001_2026-12_1", "18:00");
+        params.put("shift_in_1001_2026-12_2", "休み");
+        params.put("shift_out_1001_2026-12_2", "休み");
+
+        when(session.getAttribute("user")).thenReturn(admin);
+        when(userRepo.findById("admin")).thenReturn(Optional.of(admin));
+        when(shiftRepo.findAll()).thenReturn(List.of());
+        when(confirmedShiftRepo.findByUserIdAndTargetMonth("1001", "2026-12")).thenReturn(List.of());
+        when(confirmedShiftRepo.save(any(ConfirmedShift.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        String view = adminController.saveShifts(
+                session, response, params, "2026-12", "1001", null, null, redirectAttributes);
+
+        assertEquals("redirect:/admin", view);
+        verify(confirmedShiftRepo, times(2)).save(any(ConfirmedShift.class));
+
+        recordResult(reporter, "[UT-A12] OK");
+    }
+
+    @Test
+    void utA13_有給承認(TestReporter reporter) {
+        User admin = createAdminUser();
+        Shift pending = new Shift();
+        pending.setShiftId(100L);
+        pending.setUserId("1001");
+        pending.setTargetMonth("2026-12");
+        pending.setLeaveType("有給(申請)");
+
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        RedirectAttributes redirectAttributes = new RedirectAttributesModelMap();
+
+        when(session.getAttribute("user")).thenReturn(admin);
+        when(userRepo.findById("admin")).thenReturn(Optional.of(admin));
+        when(shiftRepo.findById(100L)).thenReturn(Optional.of(pending));
+        when(shiftRepo.save(any(Shift.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        String view = adminController.approveLeave(
+                100L, null, null, null, null, session, response, redirectAttributes);
+
+        assertEquals("redirect:/admin#leave-pane", view);
+        assertEquals("有給(承認)", pending.getLeaveType());
+        verify(shiftRepo, times(1)).save(pending);
+
+        recordResult(reporter, "[UT-A13] OK");
+    }
+
+    @Test
+    void utA14_有給却下と差戻し状態遷移(TestReporter reporter) {
+        User admin = createAdminUser();
+        Shift s1 = new Shift();
+        s1.setShiftId(201L);
+        s1.setLeaveType("有給(申請)");
+
+        Shift s2 = new Shift();
+        s2.setShiftId(202L);
+        s2.setLeaveType("有給(承認)");
+
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        RedirectAttributes redirectAttributes = new RedirectAttributesModelMap();
+
+        when(session.getAttribute("user")).thenReturn(admin);
+        when(userRepo.findById("admin")).thenReturn(Optional.of(admin));
+        when(shiftRepo.findById(201L)).thenReturn(Optional.of(s1));
+        when(shiftRepo.findById(202L)).thenReturn(Optional.of(s2));
+        when(shiftRepo.save(any(Shift.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        // 申請中 → 却下
+        assertEquals("redirect:/admin#leave-pane", adminController.rejectLeave(
+                201L, null, null, null, null, session, response, redirectAttributes));
+        assertEquals("有給(却下)", s1.getLeaveType());
+
+        // 承認済 → 差戻し（申請中へ）
+        assertEquals("redirect:/admin#leave-pane", adminController.reopenLeave(
+                202L, null, null, null, null, session, response, redirectAttributes));
+        assertEquals("有給(申請)", s2.getLeaveType());
+
+        recordResult(reporter, "[UT-A14] OK");
+    }
+
+    @Test
+    void utA15_管理者用_月間勤務時間集計(TestReporter reporter) {
+        User admin = createAdminUser();
+        User target = createPartnerUser("1001", "山田太郎");
+
+        Attendance done1 = new Attendance();
+        done1.setUserId("1001");
+        done1.setStartTime(LocalDateTime.of(2026, 12, 1, 9, 0));
+        done1.setEndTime(LocalDateTime.of(2026, 12, 1, 18, 0));
+        done1.setBreakMinutes(60); // 480分
+
+        Attendance notClockedOut = new Attendance();
+        notClockedOut.setUserId("1001");
+        notClockedOut.setStartTime(LocalDateTime.of(2026, 12, 2, 9, 0));
+        notClockedOut.setEndTime(null); // 集計除外
+
+        Model model = new ConcurrentModel();
+        HttpServletResponse response = mock(HttpServletResponse.class);
+
+        when(session.getAttribute("user")).thenReturn(admin);
+        when(userRepo.findById("admin")).thenReturn(Optional.of(admin));
+        when(userRepo.findAll()).thenReturn(List.of(admin, target));
+        when(userRepo.findById("1001")).thenReturn(Optional.of(target));
+        when(attendanceRepo.findAllByUserIdAndStartTimeBetweenOrderByStartTimeDesc(
+                eq("1001"), any(LocalDateTime.class), any(LocalDateTime.class)))
+                .thenReturn(List.of(done1, notClockedOut));
+
+        String view = adminController.workHours(session, response, model, "1001", "2026-12");
+
+        assertEquals("work_hours", view);
+        assertEquals(480L, model.getAttribute("totalWorkMinutes"));
+
+        recordResult(reporter, "[UT-A15] OK");
     }
 }

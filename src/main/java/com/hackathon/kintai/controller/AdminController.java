@@ -561,15 +561,23 @@ model.addAttribute("employeeList", employeeList);
         return "redirect:/admin";
     }
 
-    @PostMapping("/edit")
+   @PostMapping("/edit")
     public String edit(HttpSession session, HttpServletResponse response,
                        @RequestParam Long id, @RequestParam String startTime, @RequestParam String endTime,
                        @RequestParam(required = false, defaultValue = "0") Integer breakMinutes,
+                       @RequestParam(required = false) String workPlace,
                        @RequestParam(required = false) String filterUserId, @RequestParam(required = false) String filterMonth,
                        @RequestParam(required = false) String filterStartDate, @RequestParam(required = false) String filterEndDate,
                        RedirectAttributes redirectAttributes) {
         if (isInvalidAdminSession(session)) return "redirect:/?error=already_logged_in";
         setNoCacheHeaders(response);
+
+        String trimmedWorkPlace = (workPlace == null || workPlace.isBlank()) ? null : workPlace.trim();
+        if (trimmedWorkPlace != null && trimmedWorkPlace.length() > 100) {
+            redirectAttributes.addFlashAttribute("error", "【エラー】勤務場所は100文字以内で入力してください。");
+            keepFilters(redirectAttributes, filterUserId, filterMonth, filterStartDate, filterEndDate);
+            return "redirect:/admin";
+        }
 
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime start = LocalDateTime.parse(startTime);
@@ -605,6 +613,7 @@ model.addAttribute("employeeList", employeeList);
         a.setStartTime(start);
         a.setEndTime(end);
         a.setBreakMinutes(breakMinutes);
+        a.setWorkPlace(trimmedWorkPlace);
         attendanceRepo.save(a);
 
         redirectAttributes.addFlashAttribute("success", "打刻を上書き保存しました。");

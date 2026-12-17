@@ -265,6 +265,12 @@
             <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
         </div>
 
+        <!-- 勤務場所の文字数超過エラー表示領域 -->
+        <div id="workPlaceErrorAlert" class="alert alert-danger alert-dismissible fade show shadow-sm d-none" role="alert">
+            <span id="workPlaceErrorAlertText">勤務場所は100文字以内で入力してください。</span>
+            <button type="button" class="btn-close" aria-label="Close" onclick="hideWorkPlaceError()"></button>
+        </div>
+
         <div th:if="${param.error}" class="alert alert-danger alert-dismissible fade show shadow-sm" role="alert">
             <span th:if="${param.error[0] == 'invalid_characters'}">パスワードに全角文字や使用できない文字が含まれています。</span>
             <span th:if="${param.error[0] == 'password_mismatch'}">確認用パスワードが一致しません。</span>
@@ -278,11 +284,12 @@
             <div class="d-flex justify-content-center gap-3 flex-wrap">
                 
                 <!-- 出勤フォーム（本日の勤務場所付き） -->
-                <form action="/partner/attendance/clock" method="post" onsubmit="return singleSubmit(this)" class="border p-3 rounded bg-white shadow-sm" th:if="${status == 'OFF'}">
+                <form action="/partner/attendance/clock" method="post" onsubmit="return handleClockInSubmit(this)" class="border p-3 rounded bg-white shadow-sm" th:if="${status == 'OFF'}">
                     <input type="hidden" name="type" value="0">
                     <div class="mb-3 text-start">
                         <label for="work_place" class="form-label fw-bold small text-muted">本日の勤務場所 <span class="text-danger">*必須</span></label>
-                        <input type="text" id="work_place" name="work_place" class="form-control" maxlength="100" required placeholder="本社、リモート など">
+                        <input type="text" id="work_place" name="work_place" class="form-control" required placeholder="本社、リモート など">
+                        <div id="workPlaceFieldError" class="invalid-feedback">勤務場所は100文字以内で入力してください。</div>
                     </div>
                     <button type="submit" class="btn btn-primary btn-lg px-5 shadow-sm fw-bold w-100">出勤</button>
                 </form>
@@ -568,6 +575,43 @@
         </div>
     </div>
 
+    <div class="modal fade" id="overtimeModal" tabindex="-1"
+         data-bs-backdrop="static" data-bs-keyboard="false"
+         aria-labelledby="overtimeModalLabel" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <form th:action="@{/partner/overtime-request}" method="post" onsubmit="return singleSubmit(this)">
+                    <div class="modal-header">
+                        <h5 class="modal-title fw-bold" id="overtimeModalLabel">残業申請</h5>
+                    </div>
+                    <div class="modal-body">
+                        <p class="small text-muted mb-3">
+                            確定シフトの退勤予定時刻（<span th:text="${scheduledEnd}">18:00</span>）を過ぎて退勤しました。
+                            残業理由を入力して申請してください。
+                        </p>
+
+                        <input type="hidden" name="attendanceId" th:value="${overtimeAttendanceId}">
+
+                        <div class="mb-2 small">
+                            <strong>対象日：</strong><span th:text="${overtimeDate}">2026-12-03</span>
+                            ／<strong>退勤時刻：</strong><span th:text="${actualEnd}">19:00</span>
+                            （<span th:text="${overtimeMinutes}">60</span>分超過）
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="overtimeReasonInput" class="form-label fw-bold">残業理由</label>
+                            <textarea id="overtimeReasonInput" name="reason" rows="3" maxlength="500"
+                                      class="form-control" placeholder="残業理由を入力してください" required></textarea>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="submit" class="btn btn-primary w-100">申請する</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
     <script th:inline="javascript">
         function updateClock() {
             const now = new Date();
@@ -591,7 +635,70 @@
             return true;
         }
 
+        const WORK_PLACE_MAX_LENGTH = 100;
+        const WORK_PLACE_ERROR_MESSAGE = '勤務場所は100文字以内で入力してください。';
+
+        function showWorkPlaceError() {
+            const inputEl = document.getElementById('work_place');
+            const fieldErrorEl = document.getElementById('workPlaceFieldError');
+            const alertEl = document.getElementById('workPlaceErrorAlert');
+            const alertTextEl = document.getElementById('workPlaceErrorAlertText');
+
+            if (inputEl) {
+                inputEl.classList.add('is-invalid');
+            }
+            if (fieldErrorEl) {
+                fieldErrorEl.textContent = WORK_PLACE_ERROR_MESSAGE;
+            }
+            if (alertTextEl) {
+                alertTextEl.textContent = WORK_PLACE_ERROR_MESSAGE;
+            }
+            if (alertEl) {
+                alertEl.classList.remove('d-none');
+                alertEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+        }
+
+        function hideWorkPlaceError() {
+            const inputEl = document.getElementById('work_place');
+            const alertEl = document.getElementById('workPlaceErrorAlert');
+
+            if (inputEl) {
+                inputEl.classList.remove('is-invalid');
+            }
+            if (alertEl) {
+                alertEl.classList.add('d-none');
+            }
+        }
+
+        function handleClockInSubmit(form) {
+            const inputEl = form.querySelector('#work_place');
+            const value = inputEl ? inputEl.value : '';
+
+            if (value.length > WORK_PLACE_MAX_LENGTH) {
+                showWorkPlaceError();
+                if (inputEl) {
+                    inputEl.focus();
+                }
+                return false;
+            }
+
+            hideWorkPlaceError();
+            return singleSubmit(form);
+        }
+
         document.addEventListener('DOMContentLoaded', function () {
+            const workPlaceInput = document.getElementById('work_place');
+            if (workPlaceInput) {
+                workPlaceInput.addEventListener('input', function () {
+                    if (workPlaceInput.value.length > WORK_PLACE_MAX_LENGTH) {
+                        showWorkPlaceError();
+                    } else {
+                        hideWorkPlaceError();
+                    }
+                });
+            }
+
             const startVal = /*[[${startDate}]]*/ '';
             const endVal = /*[[${endDate}]]*/ '';
             const defaultDates = (startVal && endVal) ? [startVal, endVal] : [];
@@ -625,56 +732,16 @@
             }
             bindToggle('toggleNewPassword', 'newPassword', 'eyeIconNew');
             bindToggle('toggleConfirmPassword', 'confirmPassword', 'eyeIconConfirm');
+
+            const openModal = /*[[${openOvertimeModal}]]*/ false;
+            if (openModal) {
+                const modalEl = document.getElementById("overtimeModal");
+                if (modalEl && typeof bootstrap !== "undefined" && bootstrap.Modal) {
+                    const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+                    modal.show();
+                }
+            }
         });
     </script>
-    <div class="modal fade" id="overtimeModal" tabindex="-1"
-     data-bs-backdrop="static" data-bs-keyboard="false"
-     aria-labelledby="overtimeModalLabel" aria-hidden="true">
-    <div class="modal-dialog">
-        <div class="modal-content">
-            <form th:action="@{/partner/overtime-request}" method="post">
-                <div class="modal-header">
-                    <h5 class="modal-title fw-bold" id="overtimeModalLabel">残業申請</h5>
-                </div>
-                <div class="modal-body">
-                    <p class="small text-muted mb-3">
-                        確定シフトの退勤予定時刻（<span th:text="${scheduledEnd}">18:00</span>）を過ぎて退勤しました。
-                        残業理由を入力して申請してください。
-                    </p>
-
-                    <input type="hidden" name="attendanceId" th:value="${overtimeAttendanceId}">
-
-                    <div class="mb-2 small">
-                        <strong>対象日：</strong><span th:text="${overtimeDate}">2026-12-03</span>
-                        ／<strong>退勤時刻：</strong><span th:text="${actualEnd}">19:00</span>
-                        （<span th:text="${overtimeMinutes}">60</span>分超過）
-                    </div>
-
-                    <div class="mb-3">
-                        <label for="overtimeReasonInput" class="form-label fw-bold">残業理由</label>
-                        <textarea id="overtimeReasonInput" name="reason" rows="3" maxlength="500"
-                                  class="form-control" placeholder="残業理由を入力してください" required></textarea>
-                    </div>
-                </div>
-                <div class="modal-footer">
-                    <button type="submit" class="btn btn-primary w-100">申請する</button>
-                </div>
-            </form>
-        </div>
-    </div>
-</div>
-
-<script th:inline="javascript">
-    document.addEventListener("DOMContentLoaded", function () {
-        const openModal = /*[[${openOvertimeModal}]]*/ false;
-        if (openModal) {
-            const modalEl = document.getElementById("overtimeModal");
-            if (modalEl && typeof bootstrap !== "undefined" && bootstrap.Modal) {
-                const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
-                modal.show();
-            }
-        }
-    });
-</script>
 </body>
 </html>
